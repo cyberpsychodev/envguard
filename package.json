@@ -1,6 +1,6 @@
 {
   "name": "envguard",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Zero-dependency CLI & Web UI for .env drift detection, secret leak scanning (Shannon entropy + SARIF 2.1.0), schema validation, and TypeScript type generation — by cyberpsychodev",
   "author": "cyberpsychodev",
   "homepage": "https://github.com/cyberpsychodev/envguard#readme",

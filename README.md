@@ -65,8 +65,8 @@ Install directly from GitHub or the latest Release tarball:
 # Install globally from GitHub
 npm install -g github:cyberpsychodev/envguard
 
-# Or install directly from the v1.1.0 release tarball
-npm install -g https://github.com/cyberpsychodev/envguard/releases/download/v1.1.0/envguard-1.1.0.tgz
+# Or install directly from the v1.2.0 release tarball
+npm install -g https://github.com/cyberpsychodev/envguard/releases/download/v1.2.0/envguard-1.2.0.tgz
 
 # 1. Launch the interactive Web UI dashboard
 envguard ui --port 4321

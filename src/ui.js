@@ -1,12 +1,13 @@
 /**
  * Zero-dependency local Web UI dashboard for envguard (`envguard ui`).
- * Powered by Node's built-in `node:http` module — no bundler or external packages.
+ * Minimal Glassmorphic "Cyberpsychosis" HUD — powered purely by Node's built-in `node:http`.
+ * Crafted by cyberpsychodev.
  */
 
 import http from 'node:http';
 import path from 'node:path';
 import { checkEnv } from './validator.js';
-import { scanDirectory } from './scanner.js';
+import { scanDirectory, SECRET_RULES } from './scanner.js';
 import { generateTypes } from './typegen.js';
 import { syncExample } from './sync.js';
 import { formatScanSarif } from './reporters.js';
@@ -68,12 +69,26 @@ export function buildDashboardReport(options) {
   }
 
   const score = computeSecurityScore(check, scan);
+  const rules = SECRET_RULES.map((r) => ({
+    id: r.id,
+    name: r.name,
+    severity: r.severity,
+    remediation: r.remediation,
+  }));
+  rules.push({
+    id: 'EG100',
+    name: 'Generic High-Entropy Secret Assignment (Shannon H >= 4.0)',
+    severity: 'high',
+    remediation: 'Move high-entropy credentials to environment variables and rotate if committed.',
+  });
 
   return {
     meta: {
       projectName: path.basename(cwd),
       cwd,
-      version: options.version || '1.1.0',
+      version: options.version || '1.2.0',
+      author: 'cyberpsychodev',
+      edition: 'CYBERPSYCHOSIS',
       generatedAt: new Date().toISOString(),
     },
     score,
@@ -81,11 +96,12 @@ export function buildDashboardReport(options) {
     scan,
     types,
     syncPreview,
+    rules,
   };
 }
 
 /**
- * Render the standalone HTML dashboard.
+ * Render the minimal glassmorphic Cyberpsychosis HUD dashboard.
  */
 function renderDashboardHtml() {
   return `<!DOCTYPE html>
@@ -93,53 +109,96 @@ function renderDashboardHtml() {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>envguard — Security & .env Audit Dashboard</title>
+  <title>envguard // CYBERPSYCHOSIS SEC-HUD</title>
   <style>
     :root {
-      --bg: #070b14;
-      --bg-elev: #0d1424;
-      --bg-card: rgba(15, 23, 42, 0.78);
-      --border: rgba(148, 163, 184, 0.14);
-      --border-strong: rgba(56, 189, 248, 0.35);
-      --text: #e2e8f0;
-      --muted: #94a3b8;
-      --cyan: #38bdf8;
-      --emerald: #10b981;
-      --amber: #f59e0b;
-      --rose: #f43f5e;
-      --purple: #a855f7;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --bg: #03050a;
+      --glass: rgba(12, 17, 30, 0.56);
+      --glass-strong: rgba(15, 22, 38, 0.72);
+      --glass-hover: rgba(22, 31, 52, 0.68);
+      --edge: rgba(255, 255, 255, 0.085);
+      --edge-hi: rgba(255, 255, 255, 0.18);
+      --cyan: #00f0ff;
+      --crimson: #ff2a6d;
+      --violet: #a78bfa;
+      --emerald: #05ffa1;
+      --amber: #facc15;
+      --text: #edf2f7;
+      --muted: #7f8ea3;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
-    body {
-      font-family: var(--sans);
-      background:
-        radial-gradient(900px 500px at 15% -10%, rgba(56, 189, 248, 0.14), transparent 60%),
-        radial-gradient(700px 450px at 90% 0%, rgba(168, 85, 247, 0.12), transparent 55%),
-        var(--bg);
+    html, body {
+      background: var(--bg);
       color: var(--text);
+      font-family: var(--sans);
       min-height: 100vh;
-      line-height: 1.5;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
     }
+
+    /* Ambient glass backdrop orbs & tactical micro-grid */
+    .ambient {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .ambient::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
+      background-size: 44px 44px;
+      mask-image: radial-gradient(ellipse 80% 70% at 50% 20%, #000 35%, transparent 100%);
+    }
+
+    .orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(110px);
+      opacity: 0.24;
+    }
+    .orb-1 { width: 520px; height: 520px; top: -180px; left: -120px; background: var(--cyan); }
+    .orb-2 { width: 460px; height: 460px; top: -140px; right: -100px; background: var(--crimson); opacity: 0.19; }
+    .orb-3 { width: 420px; height: 420px; bottom: -180px; left: 40%; background: var(--violet); opacity: 0.14; }
 
     .shell {
-      max-width: 1200px;
+      position: relative;
+      z-index: 1;
+      max-width: 1220px;
       margin: 0 auto;
-      padding: 28px 24px 64px;
+      padding: 22px 24px 56px;
     }
 
-    header {
+    /* Glass surface primitive */
+    .glass {
+      background: var(--glass);
+      backdrop-filter: blur(22px) saturate(155%);
+      -webkit-backdrop-filter: blur(22px) saturate(155%);
+      border: 1px solid var(--edge);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.08),
+        0 18px 40px -20px rgba(0, 0, 0, 0.85);
+      border-radius: 20px;
+    }
+
+    /* Minimal HUD Top Bar */
+    .topbar {
       display: flex;
-      justify-content: space-between;
       align-items: center;
+      justify-content: space-between;
       gap: 16px;
       flex-wrap: wrap;
-      padding-bottom: 22px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 24px;
+      padding: 14px 20px;
+      margin-bottom: 20px;
     }
 
     .brand {
@@ -148,309 +207,455 @@ function renderDashboardHtml() {
       gap: 14px;
     }
 
-    .logo {
-      width: 42px;
-      height: 42px;
-      border-radius: 12px;
-      background: linear-gradient(135deg, rgba(56, 189, 248, 0.25), rgba(16, 185, 129, 0.22));
-      border: 1px solid var(--border-strong);
+    .emblem {
+      width: 40px;
+      height: 40px;
+      border-radius: 13px;
+      background: linear-gradient(135deg, rgba(0, 240, 255, 0.18), rgba(255, 42, 109, 0.18));
+      border: 1px solid rgba(0, 240, 255, 0.35);
       display: grid;
       place-items: center;
-      box-shadow: 0 0 24px rgba(56, 189, 248, 0.18);
+      box-shadow: 0 0 24px rgba(0, 240, 255, 0.16);
     }
 
-    .brand h1 {
-      font-size: 20px;
+    .brand-title {
+      font-size: 19px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      position: relative;
+    }
+
+    .glitch-text {
+      position: relative;
+      display: inline-block;
+      transition: text-shadow 0.2s ease;
+    }
+    .glitch-text:hover {
+      text-shadow: -1.5px 0 var(--crimson), 1.5px 0 var(--cyan);
+    }
+
+    .tag {
+      font-family: var(--mono);
+      font-size: 10.5px;
       font-weight: 700;
-      letter-spacing: -0.02em;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--edge-hi);
+      color: var(--cyan);
+    }
+
+    .tag.psy {
+      color: var(--crimson);
+      border-color: rgba(255, 42, 109, 0.35);
+      background: rgba(255, 42, 109, 0.09);
+    }
+
+    .brand-sub {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
       display: flex;
       align-items: center;
       gap: 8px;
     }
 
-    .pill {
-      font-size: 11px;
-      font-family: var(--mono);
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: rgba(56, 189, 248, 0.12);
-      color: var(--cyan);
-      border: 1px solid rgba(56, 189, 248, 0.28);
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 10px var(--emerald);
+      display: inline-block;
     }
 
-    .brand p {
-      font-size: 13px;
-      color: var(--muted);
-      font-family: var(--mono);
-      margin-top: 2px;
-    }
-
-    .actions {
+    .top-actions {
       display: flex;
-      gap: 10px;
       align-items: center;
+      gap: 10px;
+    }
+
+    .search-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .search-input {
+      width: 220px;
+      padding: 8px 36px 8px 13px;
+      border-radius: 12px;
+      border: 1px solid var(--edge);
+      background: rgba(4, 7, 14, 0.65);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12px;
+      outline: none;
+      transition: border-color 0.18s ease, width 0.2s ease;
+    }
+    .search-input:focus {
+      border-color: rgba(0, 240, 255, 0.5);
+      width: 260px;
+    }
+    .search-kbd {
+      position: absolute;
+      right: 9px;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+      border: 1px solid var(--edge);
+      border-radius: 5px;
+      padding: 1px 5px;
+      pointer-events: none;
     }
 
     button {
       font-family: var(--sans);
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
-      padding: 9px 15px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--bg-elev);
+      padding: 8px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--edge);
+      background: rgba(255, 255, 255, 0.04);
       color: var(--text);
       cursor: pointer;
       transition: all 0.16s ease;
     }
-
     button:hover {
-      border-color: var(--border-strong);
+      background: rgba(255, 255, 255, 0.085);
+      border-color: var(--edge-hi);
       transform: translateY(-1px);
     }
-
-    button.primary {
-      background: linear-gradient(135deg, #0ea5e9, #10b981);
-      border-color: transparent;
-      color: #03111c;
+    button.accent {
+      background: linear-gradient(135deg, rgba(0, 240, 255, 0.2), rgba(5, 255, 161, 0.18));
+      border-color: rgba(0, 240, 255, 0.45);
+      color: #e6ffff;
+      box-shadow: 0 0 20px rgba(0, 240, 255, 0.12);
+    }
+    button.accent:hover {
+      box-shadow: 0 0 28px rgba(0, 240, 255, 0.24);
     }
 
-    .kpi-grid {
+    /* Minimal Glass KPI Bento */
+    .bento {
       display: grid;
-      grid-template-columns: 1.3fr repeat(3, 1fr);
-      gap: 16px;
-      margin-bottom: 24px;
+      grid-template-columns: 1.55fr repeat(3, 1fr);
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    @media (max-width: 940px) {
+      .bento { grid-template-columns: 1fr 1fr; }
     }
 
-    @media (max-width: 900px) {
-      .kpi-grid { grid-template-columns: 1fr 1fr; }
-    }
-
-    .card {
-      background: var(--bg-card);
-      backdrop-filter: blur(12px);
-      border: 1px solid var(--border);
-      border-radius: 16px;
+    .kpi {
       padding: 18px 20px;
+      position: relative;
+      overflow: hidden;
     }
 
-    .score-card {
+    .kpi-score {
       display: flex;
       align-items: center;
       gap: 18px;
     }
 
-    .ring-wrap {
+    .gauge {
       position: relative;
-      width: 74px;
-      height: 74px;
+      width: 78px;
+      height: 78px;
       flex-shrink: 0;
     }
-
-    .ring-wrap svg {
-      transform: rotate(-90deg);
-      width: 74px;
-      height: 74px;
-    }
-
-    .ring-value {
+    .gauge svg { width: 78px; height: 78px; transform: rotate(-90deg); }
+    .gauge-num {
       position: absolute;
       inset: 0;
       display: grid;
       place-items: center;
       font-family: var(--mono);
-      font-size: 20px;
-      font-weight: 700;
+      font-size: 21px;
+      font-weight: 800;
     }
 
-    .kpi-label {
-      font-size: 12px;
+    .kpi-eyebrow {
+      font-family: var(--mono);
+      font-size: 10.5px;
       text-transform: uppercase;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.12em;
       color: var(--muted);
       margin-bottom: 6px;
     }
 
-    .kpi-val {
-      font-size: 28px;
-      font-weight: 700;
+    .kpi-big {
       font-family: var(--mono);
-      letter-spacing: -0.02em;
+      font-size: 30px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
     }
 
-    .kpi-sub {
-      font-size: 12px;
+    .kpi-foot {
+      font-family: var(--mono);
+      font-size: 11.5px;
       color: var(--muted);
-      margin-top: 4px;
+      margin-top: 6px;
+    }
+
+    .tier-badge {
+      display: inline-block;
+      margin-top: 2px;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+
+    /* Segmented Glass Navigation */
+    .nav-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
     }
 
     .tabs {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 18px;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 12px;
-      flex-wrap: wrap;
+      display: inline-flex;
+      gap: 4px;
+      padding: 5px;
+      border-radius: 15px;
+      background: rgba(10, 15, 27, 0.65);
+      border: 1px solid var(--edge);
+      backdrop-filter: blur(16px);
     }
 
     .tab {
       background: transparent;
       border: 1px solid transparent;
       color: var(--muted);
-      padding: 8px 14px;
-      border-radius: 9px;
-      font-size: 13px;
+      padding: 7px 14px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      font-weight: 600;
     }
-
+    .tab:hover { transform: none; color: var(--text); background: rgba(255,255,255,0.04); }
     .tab.active {
-      background: rgba(56, 189, 248, 0.12);
-      border-color: rgba(56, 189, 248, 0.3);
+      background: rgba(0, 240, 255, 0.12);
+      border-color: rgba(0, 240, 255, 0.32);
       color: var(--cyan);
     }
 
-    .panel { display: none; }
+    .tab-count {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      margin-left: 6px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.07);
+      color: inherit;
+    }
+
+    .filters { display: flex; gap: 6px; }
+    .chip {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.03);
+      color: var(--muted);
+    }
+    .chip.active {
+      background: rgba(255, 42, 109, 0.14);
+      border-color: rgba(255, 42, 109, 0.42);
+      color: #ff6b9d;
+    }
+
+    /* Panels */
+    .panel { display: none; padding: 20px 22px; }
     .panel.active { display: block; }
 
-    .toolbar {
+    .panel-head {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 14px;
+      margin-bottom: 16px;
       gap: 12px;
       flex-wrap: wrap;
     }
-
-    .filters { display: flex; gap: 8px; }
-    .filter-btn {
-      font-size: 12px;
-      padding: 5px 11px;
-      border-radius: 999px;
-      background: rgba(148, 163, 184, 0.08);
-    }
-    .filter-btn.active {
-      background: rgba(56, 189, 248, 0.18);
-      border-color: var(--cyan);
-      color: var(--cyan);
+    .panel-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
     }
 
-    .finding-list {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
+    .list { display: flex; flex-direction: column; gap: 11px; }
 
-    .finding {
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 15px 17px;
-      background: rgba(9, 14, 26, 0.8);
+    .item {
+      border-radius: 15px;
+      padding: 16px 18px;
+      background: rgba(6, 10, 19, 0.62);
+      border: 1px solid var(--edge);
       display: grid;
       grid-template-columns: auto 1fr auto;
-      gap: 14px;
+      gap: 15px;
       align-items: start;
+      transition: border-color 0.16s ease, background 0.16s ease;
+    }
+    .item:hover {
+      border-color: var(--edge-hi);
+      background: rgba(12, 18, 34, 0.72);
     }
 
-    .badge {
+    .sev {
       font-family: var(--mono);
-      font-size: 11px;
-      font-weight: 700;
-      padding: 3px 9px;
-      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 4px 9px;
+      border-radius: 7px;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.06em;
     }
-
     .sev-critical, .sev-error {
-      background: rgba(244, 63, 94, 0.16);
-      color: #fb7185;
-      border: 1px solid rgba(244, 63, 94, 0.35);
+      background: rgba(255, 42, 109, 0.16);
+      color: #ff5c8d;
+      border: 1px solid rgba(255, 42, 109, 0.4);
     }
-
     .sev-high {
-      background: rgba(168, 85, 247, 0.16);
-      color: #d8b4fe;
-      border: 1px solid rgba(168, 85, 247, 0.35);
+      background: rgba(167, 139, 250, 0.16);
+      color: #c4b5fd;
+      border: 1px solid rgba(167, 139, 250, 0.4);
     }
-
     .sev-medium, .sev-warning {
-      background: rgba(245, 158, 11, 0.16);
-      color: #fcd34d;
-      border: 1px solid rgba(245, 158, 11, 0.35);
+      background: rgba(250, 204, 21, 0.14);
+      color: #fde047;
+      border: 1px solid rgba(250, 204, 21, 0.36);
     }
 
-    .sev-ok {
-      background: rgba(16, 185, 129, 0.15);
-      color: #34d399;
-      border: 1px solid rgba(16, 185, 129, 0.35);
-    }
-
-    .finding-title {
-      font-weight: 600;
+    .item-title {
       font-size: 14px;
+      font-weight: 700;
       margin-bottom: 4px;
     }
-
-    .finding-meta {
+    .item-loc {
       font-family: var(--mono);
       font-size: 12px;
       color: var(--cyan);
       margin-bottom: 6px;
     }
-
-    .finding-fix {
+    .item-desc {
       font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .item-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      min-width: 132px;
+    }
+
+    .meter-track {
+      width: 120px;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.08);
+      overflow: hidden;
+    }
+    .meter-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--cyan), var(--crimson));
+    }
+
+    .mini-btn {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      padding: 4px 9px;
+      border-radius: 8px;
       color: var(--muted);
     }
 
-    .entropy-box {
-      text-align: right;
-      min-width: 115px;
-    }
-
-    .entropy-bar {
-      height: 6px;
-      border-radius: 999px;
-      background: rgba(148, 163, 184, 0.15);
-      overflow: hidden;
-      margin-top: 5px;
-    }
-
-    .entropy-fill {
-      height: 100%;
-      background: linear-gradient(90deg, var(--amber), var(--rose));
-    }
-
+    /* Code & Diff Surfaces */
     pre.code {
       font-family: var(--mono);
       font-size: 12.5px;
-      background: #050811;
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 18px;
+      line-height: 1.7;
+      padding: 18px 20px;
+      border-radius: 14px;
+      background: rgba(3, 6, 13, 0.78);
+      border: 1px solid var(--edge);
       overflow-x: auto;
       color: #cbd5e1;
-      line-height: 1.65;
+    }
+    .tok-kw { color: #ff5c8d; }
+    .tok-type { color: #00f0ff; }
+    .tok-str { color: #05ffa1; }
+    .tok-com { color: #64748b; font-style: italic; }
+    .diff-add { color: #05ffa1; }
+    .diff-com { color: #64748b; }
+
+    .rules-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 10px;
+    }
+    .rule-card {
+      padding: 13px 15px;
+      border-radius: 13px;
+      background: rgba(6, 10, 19, 0.58);
+      border: 1px solid var(--edge);
     }
 
     .empty {
       text-align: center;
-      padding: 40px 20px;
+      padding: 44px 20px;
+      font-family: var(--mono);
+      font-size: 13px;
       color: var(--emerald);
-      font-weight: 600;
     }
+
+    footer {
+      margin-top: 22px;
+      padding: 14px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    footer a {
+      color: var(--cyan);
+      text-decoration: none;
+      font-weight: 700;
+    }
+    footer a:hover { text-decoration: underline; }
 
     .toast {
       position: fixed;
       bottom: 22px;
       right: 22px;
-      background: #0f172a;
-      border: 1px solid var(--border-strong);
-      color: var(--cyan);
+      z-index: 20;
       padding: 10px 16px;
-      border-radius: 10px;
-      font-size: 13px;
+      border-radius: 12px;
+      background: rgba(8, 13, 24, 0.88);
+      backdrop-filter: blur(18px);
+      border: 1px solid rgba(0, 240, 255, 0.4);
+      color: var(--cyan);
+      font-family: var(--mono);
+      font-size: 12px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6);
       opacity: 0;
-      transform: translateY(8px);
+      transform: translateY(10px);
       transition: all 0.2s ease;
       pointer-events: none;
     }
@@ -458,222 +663,318 @@ function renderDashboardHtml() {
   </style>
 </head>
 <body>
+  <div class="ambient">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
   <div class="shell">
-    <header>
+    <header class="glass topbar">
       <div class="brand">
-        <div class="logo">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <div class="emblem">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#00f0ff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-            <path d="m9 12 2 2 4-4" stroke="#10b981"/>
+            <path d="m9 12 2 2 4-4" stroke="#05ffa1"/>
           </svg>
         </div>
         <div>
-          <h1>envguard <span class="pill" id="versionPill">v1.1.0</span></h1>
-          <p id="projectPath">Loading workspace...</p>
+          <div class="brand-title">
+            <span class="glitch-text">envguard</span>
+            <span class="tag" id="versionTag">v1.2.0</span>
+            <span class="tag psy">CYBERPSYCHOSIS</span>
+          </div>
+          <div class="brand-sub">
+            <span class="pulse-dot"></span>
+            <span id="workspaceLabel">Initializing telemetry...</span>
+          </div>
         </div>
       </div>
-      <div class="actions">
-        <button id="downloadSarifBtn">Export SARIF</button>
-        <button class="primary" id="rescanBtn">↻ Rescan Now</button>
+
+      <div class="top-actions">
+        <div class="search-wrap">
+          <input class="search-input" id="searchInput" type="text" placeholder="Filter leaks, keys, rules..." />
+          <span class="search-kbd">/</span>
+        </div>
+        <button id="sarifBtn">SARIF 2.1</button>
+        <button class="accent" id="rescanBtn">↻ Rescan</button>
       </div>
     </header>
 
-    <section class="kpi-grid">
-      <div class="card score-card">
-        <div class="ring-wrap">
-          <svg viewBox="0 0 80 80">
-            <circle cx="40" cy="40" r="33" fill="none" stroke="rgba(148,163,184,0.16)" stroke-width="7" />
-            <circle id="scoreRing" cx="40" cy="40" r="33" fill="none" stroke="#10b981" stroke-width="7"
-              stroke-linecap="round" stroke-dasharray="207.3" stroke-dashoffset="207.3" />
+    <section class="bento">
+      <div class="glass kpi kpi-score">
+        <div class="gauge">
+          <svg viewBox="0 0 84 84">
+            <circle cx="42" cy="42" r="34" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="6.5" />
+            <circle id="scoreArc" cx="42" cy="42" r="34" fill="none" stroke="#05ffa1" stroke-width="6.5"
+              stroke-linecap="round" stroke-dasharray="213.6" stroke-dashoffset="213.6" />
           </svg>
-          <div class="ring-value" id="scoreVal">--</div>
+          <div class="gauge-num" id="scoreNum">--</div>
         </div>
         <div>
-          <div class="kpi-label">Security Score</div>
-          <div style="font-weight:700;font-size:15px" id="scoreGrade">Scanning...</div>
-          <div class="kpi-sub" id="scanDuration">--</div>
+          <div class="kpi-eyebrow">Neural Security Index</div>
+          <div class="tier-badge" id="scoreTier">CALIBRATING</div>
+          <div class="kpi-foot" id="latencyLabel">--</div>
         </div>
       </div>
 
-      <div class="card">
-        <div class="kpi-label">Secret Leaks</div>
-        <div class="kpi-val" id="leaksCount">--</div>
-        <div class="kpi-sub" id="filesScanned">-- files scanned</div>
+      <div class="glass kpi">
+        <div class="kpi-eyebrow">Secret Radar</div>
+        <div class="kpi-big" id="leaksNum">--</div>
+        <div class="kpi-foot" id="filesLabel">-- files scanned</div>
       </div>
 
-      <div class="card">
-        <div class="kpi-label">Env Drift & Schema</div>
-        <div class="kpi-val" id="driftCount">--</div>
-        <div class="kpi-sub" id="keysChecked">-- keys audited</div>
+      <div class="glass kpi">
+        <div class="kpi-eyebrow">Env Drift &amp; Schema</div>
+        <div class="kpi-big" id="driftNum">--</div>
+        <div class="kpi-foot" id="keysLabel">-- keys audited</div>
       </div>
 
-      <div class="card">
-        <div class="kpi-label">Typed Env Keys</div>
-        <div class="kpi-val" id="typesCount">--</div>
-        <div class="kpi-sub" id="typesSources">env.d.ts ready</div>
+      <div class="glass kpi">
+        <div class="kpi-eyebrow">Typed Env Keys</div>
+        <div class="kpi-big" id="typesNum">--</div>
+        <div class="kpi-foot" id="sourcesLabel">env.d.ts ready</div>
       </div>
     </section>
 
-    <nav class="tabs">
-      <button class="tab active" data-tab="radar">Secret Radar</button>
-      <button class="tab" data-tab="drift">Env Drift & Schema</button>
-      <button class="tab" data-tab="types">TypeScript (env.d.ts)</button>
-      <button class="tab" data-tab="sync">Safe Sync Preview</button>
-    </nav>
+    <div class="nav-row">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="radar">Secret Radar<span class="tab-count" id="cntRadar">0</span></button>
+        <button class="tab" data-tab="drift">Env Drift<span class="tab-count" id="cntDrift">0</span></button>
+        <button class="tab" data-tab="types">env.d.ts<span class="tab-count" id="cntTypes">0</span></button>
+        <button class="tab" data-tab="sync">Safe Sync</button>
+        <button class="tab" data-tab="rules">Rules Arsenal<span class="tab-count" id="cntRules">0</span></button>
+      </nav>
 
-    <section id="panel-radar" class="panel active card">
-      <div class="toolbar">
-        <div style="font-weight:600">Detected Secret Leaks</div>
-        <div class="filters">
-          <button class="filter-btn active" data-sev="all">All</button>
-          <button class="filter-btn" data-sev="critical">Critical</button>
-          <button class="filter-btn" data-sev="high">High</button>
-          <button class="filter-btn" data-sev="medium">Medium</button>
+      <div class="filters" id="sevFilters">
+        <button class="chip active" data-sev="all">ALL</button>
+        <button class="chip" data-sev="critical">CRITICAL</button>
+        <button class="chip" data-sev="high">HIGH</button>
+        <button class="chip" data-sev="medium">MEDIUM</button>
+      </div>
+    </div>
+
+    <section id="panel-radar" class="glass panel active">
+      <div class="panel-head">
+        <div class="panel-title">Active Secret Leak Telemetry</div>
+        <span class="tag" id="entropyNote">Shannon Entropy + 16 Signatures</span>
+      </div>
+      <div class="list" id="radarList"></div>
+    </section>
+
+    <section id="panel-drift" class="glass panel">
+      <div class="panel-head">
+        <div class="panel-title">.env Drift &amp; Typed Schema Audit</div>
+        <span class="tag" id="schemaTag">Schema</span>
+      </div>
+      <div class="list" id="driftList"></div>
+    </section>
+
+    <section id="panel-types" class="glass panel">
+      <div class="panel-head">
+        <div class="panel-title">Generated TypeScript Declarations (NodeJS.ProcessEnv)</div>
+        <div style="display:flex;gap:8px">
+          <button id="copyTypesBtn">Copy env.d.ts</button>
+          <button class="accent" id="downloadTypesBtn">Download .d.ts</button>
         </div>
-      </div>
-      <div class="finding-list" id="findingsList"></div>
-    </section>
-
-    <section id="panel-drift" class="panel card">
-      <div class="toolbar">
-        <div style="font-weight:600">.env Drift & Schema Audit</div>
-        <span class="pill" id="schemaStatus">Schema check</span>
-      </div>
-      <div class="finding-list" id="driftList"></div>
-    </section>
-
-    <section id="panel-types" class="panel card">
-      <div class="toolbar">
-        <div style="font-weight:600">Generated NodeJS.ProcessEnv Declarations</div>
-        <button id="copyTypesBtn">Copy env.d.ts</button>
       </div>
       <pre class="code" id="typesCode"></pre>
     </section>
 
-    <section id="panel-sync" class="panel card">
-      <div class="toolbar">
-        <div style="font-weight:600">Safe .env → .env.example Redacted Sync Preview</div>
-        <span class="pill" id="syncStatus">Dry-run</span>
+    <section id="panel-sync" class="glass panel">
+      <div class="panel-head">
+        <div class="panel-title">Safe Redacted .env → .env.example Diff Preview</div>
+        <span class="tag" id="syncTag">Dry-run</span>
       </div>
       <pre class="code" id="syncCode"></pre>
     </section>
 
-    <footer style="margin-top:32px;padding-top:16px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);font-family:var(--mono);flex-wrap:wrap;gap:8px;">
-      <span>envguard · Zero-dependency security &amp; .env auditor</span>
-      <span>Crafted by <a href="https://github.com/cyberpsychodev" target="_blank" rel="noreferrer" style="color:var(--cyan);text-decoration:none;font-weight:700;">cyberpsychodev</a></span>
+    <section id="panel-rules" class="glass panel">
+      <div class="panel-head">
+        <div class="panel-title">Built-in Detection Arsenal</div>
+        <span class="tag">Zero-Dependency Engine</span>
+      </div>
+      <div class="rules-grid" id="rulesGrid"></div>
+    </section>
+
+    <footer class="glass">
+      <span>ENVGUARD // ZERO-DEPENDENCY SECURITY HUD · 0 DEPS · SARIF 2.1.0</span>
+      <span>CYBERPSYCHOSIS SIGNATURE · <a href="https://github.com/cyberpsychodev" target="_blank" rel="noreferrer">cyberpsychodev</a></span>
     </footer>
   </div>
 
   <div class="toast" id="toast"></div>
 
   <script>
-    let latestReport = null;
-    let activeSeverity = 'all';
+    let report = null;
+    let sevFilter = 'all';
+    let query = '';
 
-    function showToast(msg) {
+    function toast(msg) {
       const el = document.getElementById('toast');
       el.textContent = msg;
       el.classList.add('show');
       setTimeout(() => el.classList.remove('show'), 2200);
     }
 
-    function escapeHtml(str) {
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
+    function esc(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
-    function renderFindings() {
-      const list = document.getElementById('findingsList');
-      const items = (latestReport?.scan?.findings || []).filter(
-        (f) => activeSeverity === 'all' || f.severity === activeSeverity
-      );
+    function highlightTs(code) {
+      return esc(code)
+        .replace(/(\\/\\*[\\s\\S]*?\\*\\/)/g, '<span class="tok-com">$1</span>')
+        .replace(/\\b(declare|namespace|interface|readonly)\\b/g, '<span class="tok-kw">$1</span>')
+        .replace(/\\b(string|NodeJS|ProcessEnv)\\b/g, '<span class="tok-type">$1</span>')
+        .replace(/(&quot;[^&]*?&quot;|'[^']*?')/g, '<span class="tok-str">$1</span>');
+    }
+
+    function renderRadar() {
+      const box = document.getElementById('radarList');
+      const items = (report?.scan?.findings || []).filter((f) => {
+        if (sevFilter !== 'all' && f.severity !== sevFilter) return false;
+        if (!query) return true;
+        const hay = (f.ruleName + ' ' + f.file + ' ' + f.ruleId + ' ' + f.remediation).toLowerCase();
+        return hay.includes(query);
+      });
 
       if (items.length === 0) {
-        list.innerHTML = '<div class="empty">✔ Zero secret leaks detected for this filter.</div>';
+        box.innerHTML = '<div class="empty">✔ ZERO SECRET LEAKS DETECTED FOR CURRENT FILTER</div>';
         return;
       }
 
-      list.innerHTML = items.map((f) => {
-        const entHtml = f.entropy !== null
-          ? '<div class="entropy-box"><div style="font-size:11px;color:#94a3b8;font-family:var(--mono)">H=' + f.entropy + ' bits</div>' +
-            '<div class="entropy-bar"><div class="entropy-fill" style="width:' + Math.min(100, (f.entropy / 6) * 100) + '%"></div></div></div>'
-          : '<div class="entropy-box"><span class="pill">' + escapeHtml(f.ruleId) + '</span></div>';
+      box.innerHTML = items.map((f) => {
+        const meter = f.entropy !== null
+          ? '<div style="font-family:var(--mono);font-size:11px;color:#cbd5e1">H = ' + f.entropy + ' bits/ch</div>' +
+            '<div class="meter-track"><div class="meter-fill" style="width:' + Math.min(100, (f.entropy / 6) * 100) + '%"></div></div>'
+          : '<span class="tag">' + esc(f.ruleId) + '</span>';
 
         return (
-          '<div class="finding">' +
-            '<span class="badge sev-' + f.severity + '">' + f.severity + '</span>' +
+          '<div class="item">' +
+            '<span class="sev sev-' + f.severity + '">' + f.severity + '</span>' +
             '<div>' +
-              '<div class="finding-title">' + escapeHtml(f.ruleName) + '</div>' +
-              '<div class="finding-meta">' + escapeHtml(f.file) + ':' + f.line + ':' + f.column + ' &nbsp;·&nbsp; match: ' + escapeHtml(f.redactedMatch) + '</div>' +
-              '<div class="finding-fix">' + escapeHtml(f.remediation) + '</div>' +
+              '<div class="item-title">' + esc(f.ruleName) + '</div>' +
+              '<div class="item-loc">' + esc(f.file) + ':' + f.line + ':' + f.column + ' &nbsp;·&nbsp; ' + esc(f.redactedMatch) + '</div>' +
+              '<div class="item-desc">' + esc(f.remediation) + '</div>' +
             '</div>' +
-            entHtml +
+            '<div class="item-right">' +
+              meter +
+              '<button class="mini-btn" data-copy-ignore="true">Copy ignore tag</button>' +
+            '</div>' +
           '</div>'
         );
       }).join('');
+
+      box.querySelectorAll('[data-copy-ignore]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await navigator.clipboard.writeText('// envguard-ignore');
+          toast('Copied "// envguard-ignore"');
+        });
+      });
     }
 
-    function renderReport(data) {
-      latestReport = data;
-      document.getElementById('versionPill').textContent = 'v' + data.meta.version;
-      document.getElementById('projectPath').textContent = data.meta.projectName + ' — ' + data.meta.cwd;
+    function renderDrift() {
+      const box = document.getElementById('driftList');
+      const items = (report?.check?.issues || []).filter((i) => {
+        if (!query) return true;
+        return (i.key + ' ' + i.code + ' ' + i.message).toLowerCase().includes(query);
+      });
 
-      const score = data.score;
-      const ring = document.getElementById('scoreRing');
-      const circ = 207.3;
-      ring.style.strokeDashoffset = String(circ - (circ * score) / 100);
-      ring.style.stroke = score >= 85 ? '#10b981' : score >= 60 ? '#f59e0b' : '#f43f5e';
-      document.getElementById('scoreVal').textContent = score;
-      document.getElementById('scoreGrade').textContent =
-        score >= 90 ? 'Hardened' : score >= 70 ? 'Needs Attention' : 'Action Required';
-      document.getElementById('scanDuration').textContent = 'Scanned in ' + data.scan.durationMs + 'ms';
-
-      document.getElementById('leaksCount').textContent = data.scan.findings.length;
-      document.getElementById('leaksCount').style.color = data.scan.findings.length > 0 ? '#fb7185' : '#34d399';
-      document.getElementById('filesScanned').textContent = data.scan.scannedFiles + ' files scanned';
-
-      document.getElementById('driftCount').textContent = data.check.issues.length;
-      document.getElementById('driftCount').style.color = data.check.issues.length > 0 ? '#fcd34d' : '#34d399';
-      document.getElementById('keysChecked').textContent = data.check.totalKeys + ' keys audited';
-
-      document.getElementById('typesCount').textContent = data.types.keyCount;
-      document.getElementById('typesSources').textContent = 'From ' + (data.types.sources.join(', ') || 'none');
-
-      renderFindings();
-
-      const driftList = document.getElementById('driftList');
-      document.getElementById('schemaStatus').textContent = data.check.schemaPath ? 'envguard.json active' : 'No schema file';
-      if (data.check.issues.length === 0) {
-        driftList.innerHTML = '<div class="empty">✔ Zero .env drift or schema violations.</div>';
-      } else {
-        driftList.innerHTML = data.check.issues.map((i) => (
-          '<div class="finding">' +
-            '<span class="badge sev-' + i.severity + '">' + i.severity + '</span>' +
-            '<div>' +
-              '<div class="finding-title">' + escapeHtml(i.key) + (i.line ? ' (line ' + i.line + ')' : '') + '</div>' +
-              '<div class="finding-fix">' + escapeHtml(i.message) + '</div>' +
-            '</div>' +
-            '<span class="pill">' + escapeHtml(i.code) + '</span>' +
-          '</div>'
-        )).join('');
+      if (items.length === 0) {
+        box.innerHTML = '<div class="empty">✔ ZERO .ENV DRIFT OR SCHEMA VIOLATIONS</div>';
+        return;
       }
 
-      document.getElementById('typesCode').textContent = data.types.content;
-      document.getElementById('syncStatus').textContent = data.syncPreview.available
-        ? (data.syncPreview.added.length + ' key(s) to add')
-        : 'No .env file found';
-      document.getElementById('syncCode').textContent = data.syncPreview.available
-        ? (data.syncPreview.content || '// .env.example is already up to date.')
-        : '// Create a .env file to preview safe redacted syncing into .env.example.';
+      box.innerHTML = items.map((i) => (
+        '<div class="item">' +
+          '<span class="sev sev-' + i.severity + '">' + i.severity + '</span>' +
+          '<div>' +
+            '<div class="item-title">' + esc(i.key) + (i.line ? ' · line ' + i.line : '') + '</div>' +
+            '<div class="item-desc">' + esc(i.message) + '</div>' +
+          '</div>' +
+          '<span class="tag">' + esc(i.code) + '</span>' +
+        '</div>'
+      )).join('');
     }
 
-    async function loadReport(notify = false) {
+    function renderRules() {
+      const grid = document.getElementById('rulesGrid');
+      const items = (report?.rules || []).filter((r) => {
+        if (!query) return true;
+        return (r.id + ' ' + r.name + ' ' + r.severity).toLowerCase().includes(query);
+      });
+      grid.innerHTML = items.map((r) => (
+        '<div class="rule-card">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
+            '<span class="tag">' + esc(r.id) + '</span>' +
+            '<span class="sev sev-' + r.severity + '">' + r.severity + '</span>' +
+          '</div>' +
+          '<div style="font-size:13px;font-weight:700;margin-bottom:4px">' + esc(r.name) + '</div>' +
+          '<div style="font-size:11.5px;color:var(--muted)">' + esc(r.remediation) + '</div>' +
+        '</div>'
+      )).join('');
+    }
+
+    function renderAll(data) {
+      report = data;
+      document.getElementById('versionTag').textContent = 'v' + data.meta.version;
+      document.getElementById('workspaceLabel').textContent = data.meta.projectName + ' // ' + data.meta.cwd;
+
+      const s = data.score;
+      const arc = document.getElementById('scoreArc');
+      const circ = 213.6;
+      arc.style.strokeDashoffset = String(circ - (circ * s) / 100);
+      const color = s >= 85 ? '#05ffa1' : s >= 60 ? '#facc15' : '#ff2a6d';
+      arc.style.stroke = color;
+      document.getElementById('scoreNum').textContent = s;
+      document.getElementById('scoreNum').style.color = color;
+
+      const tier = document.getElementById('scoreTier');
+      tier.textContent = s >= 85 ? 'SYNAPTIC STABLE' : s >= 60 ? 'NEURAL DRIFT' : 'CYBERPSYCHOSIS ALERT';
+      tier.style.color = color;
+      document.getElementById('latencyLabel').textContent = 'Scan latency: ' + data.scan.durationMs + 'ms';
+
+      document.getElementById('leaksNum').textContent = data.scan.findings.length;
+      document.getElementById('leaksNum').style.color = data.scan.findings.length > 0 ? '#ff5c8d' : '#05ffa1';
+      document.getElementById('filesLabel').textContent = data.scan.scannedFiles + ' files scanned';
+
+      document.getElementById('driftNum').textContent = data.check.issues.length;
+      document.getElementById('driftNum').style.color = data.check.issues.length > 0 ? '#fde047' : '#05ffa1';
+      document.getElementById('keysLabel').textContent = data.check.totalKeys + ' keys audited';
+
+      document.getElementById('typesNum').textContent = data.types.keyCount;
+      document.getElementById('typesNum').style.color = '#00f0ff';
+      document.getElementById('sourcesLabel').textContent = 'From ' + (data.types.sources.join(', ') || 'none');
+
+      document.getElementById('cntRadar').textContent = data.scan.findings.length;
+      document.getElementById('cntDrift').textContent = data.check.issues.length;
+      document.getElementById('cntTypes').textContent = data.types.keyCount;
+      document.getElementById('cntRules').textContent = (data.rules || []).length;
+
+      document.getElementById('schemaTag').textContent = data.check.schemaPath ? 'envguard.json active' : 'No schema file';
+      document.getElementById('typesCode').innerHTML = highlightTs(data.types.content);
+
+      document.getElementById('syncTag').textContent = data.syncPreview.available
+        ? (data.syncPreview.added.length + ' key(s) queued')
+        : 'No .env found';
+      const syncRaw = data.syncPreview.available
+        ? (data.syncPreview.content || '// .env.example is already synchronized.')
+        : '// Create a local .env file to preview safe redacted syncing into .env.example.';
+      document.getElementById('syncCode').innerHTML = esc(syncRaw)
+        .split('\\n')
+        .map((ln) => ln.startsWith('#') ? '<span class="diff-com">' + ln + '</span>' : '<span class="diff-add">' + ln + '</span>')
+        .join('\\n');
+
+      renderRadar();
+      renderDrift();
+      renderRules();
+    }
+
+    async function load(notify = false) {
       const res = await fetch('/api/report');
       const data = await res.json();
-      renderReport(data);
-      if (notify) showToast('Rescan complete (' + data.scan.durationMs + 'ms)');
+      renderAll(data);
+      if (notify) toast('Telemetry synced (' + data.scan.durationMs + 'ms)');
     }
 
     document.querySelectorAll('.tab').forEach((btn) => {
@@ -682,28 +983,50 @@ function renderDashboardHtml() {
         document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
         btn.classList.add('active');
         document.getElementById('panel-' + btn.dataset.tab).classList.add('active');
+        document.getElementById('sevFilters').style.visibility = btn.dataset.tab === 'radar' ? 'visible' : 'hidden';
       });
     });
 
-    document.querySelectorAll('.filter-btn').forEach((btn) => {
+    document.querySelectorAll('.chip').forEach((btn) => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.filter-btn').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.chip').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        activeSeverity = btn.dataset.sev;
-        renderFindings();
+        sevFilter = btn.dataset.sev;
+        renderRadar();
       });
     });
 
-    document.getElementById('rescanBtn').addEventListener('click', () => loadReport(true));
-    document.getElementById('copyTypesBtn').addEventListener('click', async () => {
-      await navigator.clipboard.writeText(latestReport?.types?.content || '');
-      showToast('Copied env.d.ts to clipboard');
+    const searchInput = document.getElementById('searchInput');
+    searchInput.addEventListener('input', (e) => {
+      query = e.target.value.trim().toLowerCase();
+      renderRadar();
+      renderDrift();
+      renderRules();
     });
-    document.getElementById('downloadSarifBtn').addEventListener('click', () => {
-      window.location.href = '/api/sarif';
+    window.addEventListener('keydown', (e) => {
+      if (e.key === '/' && document.activeElement !== searchInput) {
+        e.preventDefault();
+        searchInput.focus();
+      }
     });
 
-    loadReport(false);
+    document.getElementById('rescanBtn').addEventListener('click', () => load(true));
+    document.getElementById('sarifBtn').addEventListener('click', () => { window.location.href = '/api/sarif'; });
+    document.getElementById('copyTypesBtn').addEventListener('click', async () => {
+      await navigator.clipboard.writeText(report?.types?.content || '');
+      toast('Copied env.d.ts to clipboard');
+    });
+    document.getElementById('downloadTypesBtn').addEventListener('click', () => {
+      const blob = new Blob([report?.types?.content || ''], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'env.d.ts';
+      a.click();
+      URL.revokeObjectURL(a.href);
+      toast('Downloaded env.d.ts');
+    });
+
+    load(false);
   </script>
 </body>
 </html>`;
@@ -737,7 +1060,7 @@ export function startUiServer(options = {}) {
 
     if (reqUrl.pathname === '/api/sarif') {
       const scan = scanDirectory(cwd);
-      const sarif = formatScanSarif(scan, options.version || '1.1.0');
+      const sarif = formatScanSarif(scan, options.version || '1.2.0');
       res.writeHead(200, {
         'Content-Type': 'application/sarif+json; charset=utf-8',
         'Content-Disposition': 'attachment; filename="envguard.sarif"',
