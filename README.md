@@ -9,6 +9,9 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 [![SARIF 2.1.0](https://img.shields.io/badge/SARIF-2.1.0-orange?style=flat-square)](#github-code-scanning-sarif)
 [![Web UI](https://img.shields.io/badge/Web%20UI-built--in-38bdf8?style=flat-square)](#interactive-web-dashboard)
+[![Author](https://img.shields.io/badge/by-cyberpsychodev-a855f7?style=flat-square)](https://github.com/cyberpsychodev)
+
+**Zero-dependency CLI & Web UI for `.env` drift detection, secret leak scanning, schema validation, SARIF reporting, and TypeScript type generation — by [cyberpsychodev](https://github.com/cyberpsychodev).**
 
 </div>
 
@@ -56,23 +59,31 @@ npm run demo:ui
 
 ## Quick Start
 
-```bash
-# Run directly with Node.js (or install globally with `npm i -g .`)
-node ./bin/envguard.js --help
+Install directly from GitHub or the latest Release tarball:
 
-# 1. Generate a starter schema from your .env.example
+```bash
+# Install globally from GitHub
+npm install -g github:cyberpsychodev/envguard
+
+# Or install directly from the v1.1.0 release tarball
+npm install -g https://github.com/cyberpsychodev/envguard/releases/download/v1.1.0/envguard-1.1.0.tgz
+
+# 1. Launch the interactive Web UI dashboard
+envguard ui --port 4321
+
+# 2. Generate a starter schema from your .env.example
 envguard init
 
-# 2. Validate .env against .env.example & envguard.json
+# 3. Validate .env against .env.example & envguard.json
 envguard check --strict
 
-# 3. Scan repository for hardcoded secrets
+# 4. Scan repository for hardcoded secrets
 envguard scan
 
-# 4. Generate TypeScript declarations (env.d.ts)
+# 5. Generate TypeScript declarations (env.d.ts)
 envguard types --out src/env.d.ts
 
-# 5. Safely sync new keys from .env to .env.example (auto-redacted)
+# 6. Safely sync new keys from .env to .env.example (auto-redacted)
 envguard sync --dry-run
 ```
 
@@ -225,4 +236,4 @@ envguard/
 
 ## License
 
-MIT © 2026
+MIT © 2026 [cyberpsychodev](https://github.com/cyberpsychodev)

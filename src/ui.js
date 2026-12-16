@@ -557,6 +557,11 @@ function renderDashboardHtml() {
       </div>
       <pre class="code" id="syncCode"></pre>
     </section>
+
+    <footer style="margin-top:32px;padding-top:16px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);font-family:var(--mono);flex-wrap:wrap;gap:8px;">
+      <span>envguard · Zero-dependency security &amp; .env auditor</span>
+      <span>Crafted by <a href="https://github.com/cyberpsychodev" target="_blank" rel="noreferrer" style="color:var(--cyan);text-decoration:none;font-weight:700;">cyberpsychodev</a></span>
+    </footer>
   </div>
 
   <div class="toast" id="toast"></div>

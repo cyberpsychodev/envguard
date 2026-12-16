@@ -27,7 +27,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
 
 const HELP_TEXT = `
-${c.bold('envguard')} ${c.dim(`v${pkg.version}`)} — Zero-dependency .env auditor & secret leak scanner
+${c.bold('envguard')} ${c.dim(`v${pkg.version} · by cyberpsychodev`)} — Zero-dependency .env auditor & secret leak scanner
 
 ${c.bold('USAGE')}
   envguard <command> [options]

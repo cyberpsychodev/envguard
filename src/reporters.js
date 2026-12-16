@@ -124,7 +124,7 @@ export function formatScanSarif(result, version = '1.0.0') {
           driver: {
             name: 'envguard',
             version,
-            informationUri: 'https://github.com/envguard/envguard',
+            informationUri: 'https://github.com/cyberpsychodev/envguard',
             rules: Array.from(rulesMap.values()),
           },
         },

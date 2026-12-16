@@ -57,6 +57,7 @@
     <rect x="316" y="0" width="124" height="32" rx="16" fill="#a855f7" fill-opacity="0.16" stroke="#a855f7" stroke-opacity="0.42"/>
     <text x="378" y="20" text-anchor="middle" fill="#d8b4fe">SARIF 2.1.0</text>
   </g>
+  <text x="230" y="324" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600">crafted by <tspan fill="#38bdf8">cyberpsychodev</tspan></text>
 
   <!-- Floating Terminal Card -->
   <g transform="translate(744, 72)">
