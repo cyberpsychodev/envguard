@@ -14,7 +14,11 @@ import {
   checkEnv,
   checkMonorepo,
   scanDirectory,
+  scanDirectoryParallel,
   scanGitHistory,
+  scanStagedDiff,
+  writeBaseline,
+  runWithEnv,
   generateTypes,
   generateValidatorCode,
   syncExample,
@@ -39,7 +43,7 @@ import {
 } from '../src/index.js';
 import { colors as c } from '../src/reporters.js';
 
-let pkg = { version: '1.3.1' };
+let pkg = { version: '1.3.2' };
 try {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
@@ -55,7 +59,9 @@ ${c.bold('USAGE')}
 
 ${c.bold('COMMANDS')}
   check     Validate .env against .env.example & schema (--monorepo supported)
-  scan      Scan repo (or --git-history) for hardcoded secrets (27+ rules + customRules)
+  scan      Scan repo (--staged, --git-history, --parallel, --cache, --baseline)
+  baseline  Snapshot accepted legacy findings into .envguard-baseline.json
+  run       Validate .env (or decrypt .env.enc in RAM) and run a command (-- <cmd>)
   diff      Compare two .env files with automatic redaction (envguard diff A B)
   unused    Detect unused (dead) and undeclared env keys across source code
   encrypt   Encrypt .env into AES-256-GCM vault (.env.enc) (--password <pass>)
@@ -200,6 +206,11 @@ function main() {
         strict: { type: 'boolean', default: false },
         monorepo: { type: 'boolean', default: false },
         'git-history': { type: 'boolean', default: false },
+        staged: { type: 'boolean', default: false },
+        parallel: { type: 'boolean', default: false },
+        cache: { type: 'boolean', default: false },
+        baseline: { type: 'boolean', default: false },
+        vault: { type: 'string' },
         'max-commits': { type: 'string', default: '50' },
         target: { type: 'string', default: 'js' },
         password: { type: 'string' },
@@ -295,10 +306,45 @@ function main() {
         }
       }
 
+      if (parsed.values.staged) {
+        try {
+          const stagedRes = scanStagedDiff(cwd, { minEntropy, schemaFile: parsed.values.schema });
+          if (format === 'json') console.log(JSON.stringify(stagedRes, null, 2));
+          else if (format === 'sarif') console.log(formatScanSarif(stagedRes, pkg.version));
+          else console.log(formatScanText(stagedRes));
+          process.exit(stagedRes.findings.length === 0 ? 0 : 1);
+        } catch (err) {
+          console.error(c.red(`Error: ${err.message}`));
+          process.exit(2);
+        }
+      }
+
+      if (parsed.values.parallel) {
+        scanDirectoryParallel(cwd, {
+          includeEnv: parsed.values['include-env'],
+          minEntropy,
+          schemaFile: parsed.values.schema,
+        })
+          .then((result) => {
+            if (format === 'json') console.log(JSON.stringify(result, null, 2));
+            else if (format === 'sarif') console.log(formatScanSarif(result, pkg.version));
+            else if (format === 'html') console.log(formatScanHtml(result, { projectName: path.basename(cwd), version: pkg.version }));
+            else console.log(formatScanText(result));
+            process.exit(result.findings.length === 0 ? 0 : 1);
+          })
+          .catch((err) => {
+            console.error(c.red(`Error: ${err.message}`));
+            process.exit(2);
+          });
+        break;
+      }
+
       const result = scanDirectory(cwd, {
         includeEnv: parsed.values['include-env'],
         minEntropy,
         schemaFile: parsed.values.schema,
+        cache: parsed.values.cache,
+        baseline: parsed.values.baseline,
       });
 
       if (format === 'json') {
@@ -474,6 +520,33 @@ function main() {
       fs.writeFileSync(outPath, svg, 'utf8');
       console.log(c.green(`✔ Generated security badge (${report.score}/100) at ${path.relative(cwd, outPath)}.`));
       process.exit(0);
+    }
+
+    case 'baseline': {
+      const result = scanDirectory(cwd, { schemaFile: parsed.values.schema });
+      const saved = writeBaseline(cwd, result.findings, parsed.values.out);
+      console.log(
+        c.green(`✔ Wrote ${saved.count} salted fingerprint(s) to ${path.relative(cwd, saved.path)}.`)
+      );
+      process.exit(0);
+    }
+
+    case 'run': {
+      const sepIdx = process.argv.indexOf('--');
+      const cmdArgs = sepIdx !== -1 ? process.argv.slice(sepIdx + 1) : parsed.positionals;
+      try {
+        const res = runWithEnv(cmdArgs, {
+          cwd,
+          envFile: parsed.values.env,
+          vaultFile: parsed.values.vault,
+          password: parsed.values.password,
+          schemaFile: parsed.values.schema,
+        });
+        process.exit(res.status);
+      } catch (err) {
+        console.error(c.red(`Error: ${err.message}`));
+        process.exit(1);
+      }
     }
 
     case 'tui': {

@@ -12,12 +12,12 @@ const HOOK_SCRIPT = `#!/bin/sh
 ${HOOK_MARKER}
 # Installed by envguard (cyberpsychodev) — blocks commits containing secret leaks.
 
-echo "[envguard] Scanning repository for leaked secrets..."
+echo "[envguard] Scanning staged diff for leaked secrets..."
 if command -v envguard >/dev/null 2>&1; then
-  envguard scan
+  envguard scan --staged
   STATUS=$?
 else
-  node ./bin/envguard.js scan
+  node ./bin/envguard.js scan --staged
   STATUS=$?
 fi
 

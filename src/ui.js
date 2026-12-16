@@ -13,6 +13,33 @@ import { generateTypes } from './typegen.js';
 import { syncExample } from './sync.js';
 import { formatScanSarif, formatScanHtml } from './reporters.js';
 import { generateScoreBadge } from './badge.js';
+import { writeBaseline } from './baseline.js';
+import { redactSecret } from './entropy.js';
+
+/**
+ * Extract redacted ±2 line code context around a finding for the UI preview drawer.
+ * @param {string} rootDir
+ * @param {import('./scanner.js').ScanFinding} finding
+ */
+function readRedactedContext(rootDir, finding) {
+  try {
+    const abs = path.resolve(rootDir, finding.file);
+    const lines = fs.readFileSync(abs, 'utf8').replace(/\r\n/g, '\n').split('\n');
+    const start = Math.max(0, finding.line - 3);
+    const end = Math.min(lines.length, finding.line + 2);
+    return lines.slice(start, end).map((txt, idx) => {
+      const lineNum = start + idx + 1;
+      // Redact long quoted/secret tokens on the flagged line so raw secrets never hit the browser
+      const safeTxt =
+        lineNum === finding.line
+          ? txt.replace(/(['"`])[^'"`]{12,}\1/g, (_, q) => `${q}${finding.redactedMatch}${q}`)
+          : txt;
+      return { line: lineNum, text: safeTxt, active: lineNum === finding.line };
+    });
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Compute an overall 0-100 security & hygiene score from check + scan results.
@@ -46,7 +73,11 @@ export function buildDashboardReport(options) {
     exampleFile: options.exampleFile,
     schemaFile: options.schemaFile,
   });
-  const scan = scanDirectory(cwd);
+  const scan = scanDirectory(cwd, { baseline: true });
+  scan.findings = scan.findings.map((f) => ({
+    ...f,
+    context: readRedactedContext(cwd, f),
+  }));
   const types = generateTypes({
     cwd,
     exampleFile: options.exampleFile,
@@ -89,7 +120,7 @@ export function buildDashboardReport(options) {
     meta: {
       projectName: path.basename(cwd),
       cwd,
-      version: options.version || '1.3.1',
+      version: options.version || '1.3.2',
       author: 'cyberpsychodev',
       edition: 'CYBERPSYCHOSIS',
       generatedAt: new Date().toISOString(),
@@ -761,8 +792,11 @@ function renderDashboardHtml() {
 
     <section id="panel-radar" class="glass panel active">
       <div class="panel-head">
-        <div class="panel-title">Active Secret Leak Telemetry</div>
-        <span class="tag" id="entropyNote">Shannon Entropy + 26 Signatures</span>
+        <div class="panel-title">Active Secret Leak Telemetry <span class="tag" id="sseTag" style="margin-left:8px;color:var(--emerald);border-color:rgba(5,255,161,0.35)">SSE LIVE</span></div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span class="tag" id="entropyNote">Shannon Entropy + 26 Signatures</span>
+          <button id="baselineBtn" class="mini-btn">Save Baseline</button>
+        </div>
       </div>
       <div id="sevBar" style="display:flex;height:5px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,0.06);margin-bottom:14px;"></div>
       <div class="list" id="radarList"></div>
@@ -859,6 +893,12 @@ function renderDashboardHtml() {
             '<div class="meter-track"><div class="meter-fill" style="width:' + Math.min(100, (f.entropy / 6) * 100) + '%"></div></div>'
           : '<span class="tag">' + esc(f.ruleId) + '</span>';
 
+        const ctxHtml = Array.isArray(f.context) && f.context.length > 0
+          ? '<pre class="code" style="margin-top:8px;padding:8px 10px;font-size:11px;line-height:1.45">' +
+            f.context.map((c) => (c.active ? '<span style="color:#ff5c8d">▸ ' : '<span style="color:#64748b">  ') + String(c.line).padStart(3, ' ') + ' │ ' + esc(c.text) + '</span>').join('\\n') +
+            '</pre>'
+          : '';
+
         return (
           '<div class="item">' +
             '<span class="sev sev-' + f.severity + '">' + f.severity + '</span>' +
@@ -866,6 +906,7 @@ function renderDashboardHtml() {
               '<div class="item-title">' + esc(f.ruleName) + '</div>' +
               '<div class="item-loc">' + esc(f.file) + ':' + f.line + ':' + f.column + ' &nbsp;·&nbsp; ' + esc(f.redactedMatch) + '</div>' +
               '<div class="item-desc">' + esc(f.remediation) + '</div>' +
+              ctxHtml +
             '</div>' +
             '<div class="item-right">' +
               meter +
@@ -1067,6 +1108,22 @@ function renderDashboardHtml() {
       toast(j.ok ? ('Synced ' + j.addedCount + ' key(s) into .env.example') : ('Sync skipped: ' + j.error));
       if (j.ok) load(false);
     });
+    document.getElementById('baselineBtn').addEventListener('click', async () => {
+      const r = await fetch('/api/actions/baseline', { method: 'POST' });
+      const j = await r.json();
+      toast(j.ok ? ('Baseline saved (' + j.count + ' fingerprint(s))') : ('Error: ' + j.error));
+      if (j.ok) load(false);
+    });
+
+    // Live SSE file-change reload stream
+    try {
+      const es = new EventSource('/api/events');
+      es.addEventListener('change', () => load(true));
+      es.onerror = () => {
+        const tag = document.getElementById('sseTag');
+        if (tag) tag.textContent = 'POLL';
+      };
+    } catch {}
     document.getElementById('copyTypesBtn').addEventListener('click', async () => {
       await navigator.clipboard.writeText(report?.types?.content || '');
       toast('Copied env.d.ts to clipboard');
@@ -1097,8 +1154,54 @@ export function startUiServer(options = {}) {
   const host = options.host ?? '127.0.0.1';
   const port = options.port ?? 4321;
 
+  const sseClients = new Set();
+  let watcher = null;
+  let debounceTimer = null;
+  try {
+    watcher = fs.watch(cwd, { recursive: true }, (_evt, filename) => {
+      if (!filename || /node_modules|\.git|\.envguard-cache/.test(filename)) return;
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        for (const client of sseClients) {
+          try {
+            client.write(`event: change\ndata: ${JSON.stringify({ file: filename })}\n\n`);
+          } catch {
+            sseClients.delete(client);
+          }
+        }
+      }, 200);
+    });
+  } catch {
+    // Non-watchable filesystem fallback
+  }
+
   const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url || '/', `http://${host}:${port}`);
+
+    if (reqUrl.pathname === '/api/events') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+      });
+      res.write('event: connected\ndata: {"live":true}\n\n');
+      sseClients.add(res);
+      req.on('close', () => sseClients.delete(res));
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/actions/baseline') {
+      try {
+        const scan = scanDirectory(cwd);
+        const saved = writeBaseline(cwd, scan.findings);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, count: saved.count }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+      return;
+    }
 
     if (reqUrl.pathname === '/api/report') {
       const report = buildDashboardReport({
@@ -1114,7 +1217,11 @@ export function startUiServer(options = {}) {
     }
 
     if (reqUrl.pathname === '/api/sarif') {
-      const scan = scanDirectory(cwd);
+      const scan = scanDirectory(cwd, { baseline: true });
+  scan.findings = scan.findings.map((f) => ({
+    ...f,
+    context: readRedactedContext(cwd, f),
+  }));
       const sarif = formatScanSarif(scan, options.version || '1.3.0');
       res.writeHead(200, {
         'Content-Type': 'application/sarif+json; charset=utf-8',
@@ -1125,10 +1232,14 @@ export function startUiServer(options = {}) {
     }
 
     if (reqUrl.pathname === '/api/report.html') {
-      const scan = scanDirectory(cwd);
+      const scan = scanDirectory(cwd, { baseline: true });
+  scan.findings = scan.findings.map((f) => ({
+    ...f,
+    context: readRedactedContext(cwd, f),
+  }));
       const html = formatScanHtml(scan, {
         projectName: path.basename(cwd),
-        version: options.version || '1.3.1',
+        version: options.version || '1.3.2',
       });
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
@@ -1144,7 +1255,7 @@ export function startUiServer(options = {}) {
         envFile: options.envFile,
         exampleFile: options.exampleFile,
         schemaFile: options.schemaFile,
-        version: options.version || '1.3.1',
+        version: options.version || '1.3.2',
       });
       const svg = generateScoreBadge(report.score);
       res.writeHead(200, {
@@ -1189,6 +1300,16 @@ export function startUiServer(options = {}) {
 
     res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ error: 'Not found' }));
+  });
+
+  server.on('close', () => {
+    if (watcher) {
+      try { watcher.close(); } catch {}
+    }
+    for (const client of sseClients) {
+      try { client.end(); } catch {}
+    }
+    sseClients.clear();
   });
 
   return new Promise((resolve, reject) => {

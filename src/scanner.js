@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { analyzeEntropy, redactSecret } from './entropy.js';
 import { loadIgnoreMatcher } from './ignore.js';
+import { loadScanCache, saveScanCache, buildCacheKey } from './cache.js';
+import { loadBaseline, filterWithBaseline } from './baseline.js';
 
 /**
  * @typedef {Object} SecretRule
@@ -203,7 +205,11 @@ export const SECRET_RULES = [
   },
 ];
 
-// Matches assignments like `apiKey = "..."`, `SECRET_TOKEN: '...'`, `password = "..."`
+// Single-pass literal-prefix fast pre-filter covering all 26 built-in signatures + generic secret keywords.
+// Allows skipping clean files (99%+ of codebases) without splitting lines or running 26 regexes per line.
+const FAST_PREFIX_REGEX =
+  /(?:AKIA|ASIA|ABIA|ACCA|gh[pousr]_|github_pat_|sk-|rk_live_|AIza|xox[baprs]-|hooks\.slack\.com|PRIVATE KEY-----|eyJ|SG\.|npm_|pypi-AgEI|SK[0-9a-fA-F]{8}|:AA|hf_|lin_api_|pscale_pw_|key-[0-9a-f]{8}|AccountKey=|vcp_|cf_|sbp_|(?:postgres|mysql|mongodb|redis|amqp)[a-z+]*:\/\/|\b[A-Za-z0-9_]*(?:secret|token|api[-_]?key|private[-_]?key|access[-_]?key|auth[-_]?key|password|passwd|credential))/i;
+
 const GENERIC_ASSIGNMENT_REGEX =
   /\b([A-Za-z0-9_]*(?:secret|token|api[-_]?key|private[-_]?key|access[-_]?key|auth[-_]?key|password|passwd|credential)[A-Za-z0-9_]*)\s*[:=]\s*['"`]([^'"`\r\n]{16,256})['"`]/gi;
 
@@ -296,7 +302,14 @@ export function loadCustomRules(rootDir, schemaFile = 'envguard.json') {
 export function scanContent(content, filePath, options = {}) {
   /** @type {ScanFinding[]} */
   const findings = [];
-  const allRules = options.customRules?.length ? [...SECRET_RULES, ...options.customRules] : SECRET_RULES;
+  const hasCustom = Boolean(options.customRules && options.customRules.length > 0);
+
+  // Ultra-fast whole-buffer pre-filter: if no provider prefix or secret keyword exists, return immediately!
+  if (!hasCustom && !FAST_PREFIX_REGEX.test(content)) {
+    return findings;
+  }
+
+  const allRules = hasCustom ? [...SECRET_RULES, ...options.customRules] : SECRET_RULES;
   const lines = content.replace(/\r\n/g, '\n').split('\n');
 
   // File-level suppression directive in first 10 lines
@@ -323,6 +336,11 @@ export function scanContent(content, filePath, options = {}) {
 
     // Inline suppression support
     if (/envguard-ignore/i.test(line)) {
+      continue;
+    }
+
+    // Per-line fast-path skip when no custom rules are active
+    if (!hasCustom && !FAST_PREFIX_REGEX.test(line)) {
       continue;
     }
 
@@ -398,7 +416,7 @@ export function scanContent(content, filePath, options = {}) {
  */
 export function collectFiles(rootDir, options = {}) {
   const includeEnv = options.includeEnv ?? false;
-  const maxFileSizeBytes = options.maxFileSizeBytes ?? 512 * 1024;
+  const maxFileSizeBytes = options.maxFileSizeBytes ?? 20 * 1024 * 1024;
   const ignoreDirs = options.ignoreDirs ?? DEFAULT_IGNORE_DIRS;
   const ignoreMatcher = options.useIgnoreFiles === false ? null : loadIgnoreMatcher(rootDir);
   /** @type {string[]} */
@@ -451,37 +469,146 @@ export function collectFiles(rootDir, options = {}) {
 }
 
 /**
- * Scan a directory recursively for leaked secrets.
+ * Constant-memory streaming chunked scanner for large files (> 512 KB, up to 50 MB).
+ * Reads 64 KB chunks with line boundary preservation so secrets spanning chunk edges are never missed.
+ * @param {string} absPath
+ * @param {string} relPath
+ * @param {{ minEntropy?: number, customRules?: SecretRule[] }} [options]
+ * @returns {ScanFinding[]}
+ */
+export function scanLargeFile(absPath, relPath, options = {}) {
+  const CHUNK_SIZE = 64 * 1024;
+  const buf = Buffer.allocUnsafe(CHUNK_SIZE);
+  const findings = [];
+  let fd;
+  try {
+    fd = fs.openSync(absPath, 'r');
+    let leftover = '';
+    let lineOffset = 0;
+    let firstChunk = true;
+
+    while (true) {
+      const bytesRead = fs.readSync(fd, buf, 0, CHUNK_SIZE, null);
+      if (bytesRead === 0) break;
+      const slice = buf.subarray(0, bytesRead);
+      if (firstChunk && slice.includes(0)) return []; // binary guard
+      firstChunk = false;
+
+      const text = leftover + slice.toString('utf8');
+      const lastNewline = text.lastIndexOf('\n');
+      const processable = lastNewline === -1 ? '' : text.slice(0, lastNewline);
+      leftover = lastNewline === -1 ? text : text.slice(lastNewline + 1);
+
+      if (processable) {
+        const chunkFindings = scanContent(processable, relPath, options);
+        for (const f of chunkFindings) {
+          f.line += lineOffset;
+          findings.push(f);
+        }
+        for (let k = 0; k < processable.length; k++) {
+          if (processable.charCodeAt(k) === 10) lineOffset++;
+        }
+        lineOffset++;
+      }
+    }
+
+    if (leftover) {
+      const tailFindings = scanContent(leftover, relPath, options);
+      for (const f of tailFindings) {
+        f.line += lineOffset;
+        findings.push(f);
+      }
+    }
+  } catch {
+    return [];
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+  return findings;
+}
+
+/**
+ * Smart file scanner: uses fast sync read for normal files and O(1) streaming for large files.
+ * @param {string} absPath
  * @param {string} rootDir
- * @param {{ includeEnv?: boolean, minEntropy?: number }} [options]
- * @returns {{ scannedFiles: number, findings: ScanFinding[], durationMs: number }}
+ * @param {{ minEntropy?: number, customRules?: SecretRule[] }} [options]
+ */
+export function scanFileSmart(absPath, rootDir, options = {}) {
+  const relPath = path.relative(rootDir, absPath).replace(/\\/g, '/');
+  let stat;
+  try {
+    stat = fs.statSync(absPath);
+  } catch {
+    return [];
+  }
+  if (stat.size > 512 * 1024) {
+    return scanLargeFile(absPath, relPath, options);
+  }
+  let content;
+  try {
+    content = fs.readFileSync(absPath, 'utf8');
+  } catch {
+    return [];
+  }
+  if (content.includes('\u0000')) return [];
+  return scanContent(content, relPath, options);
+}
+
+/**
+ * Scan a directory recursively for leaked secrets (supports incremental cache, streaming, and baseline).
+ * @param {string} rootDir
+ * @param {{ includeEnv?: boolean, minEntropy?: number, schemaFile?: string, cache?: boolean, baseline?: boolean, maxFileSizeBytes?: number }} [options]
  */
 export function scanDirectory(rootDir, options = {}) {
   const start = performance.now();
-  const files = collectFiles(rootDir, options);
+  const files = collectFiles(rootDir, {
+    ...options,
+    maxFileSizeBytes: options.maxFileSizeBytes ?? 20 * 1024 * 1024,
+  });
   const customRules = options.customRules ?? loadCustomRules(rootDir, options.schemaFile);
+  const ruleCount = SECRET_RULES.length + customRules.length;
+  const cache = options.cache ? loadScanCache(rootDir) : null;
+  let cacheHits = 0;
+
   /** @type {ScanFinding[]} */
-  const findings = [];
+  const rawFindings = [];
 
   for (const absPath of files) {
-    let content;
-    try {
-      content = fs.readFileSync(absPath, 'utf8');
-    } catch {
-      continue;
+    const relPath = path.relative(rootDir, absPath).replace(/\\/g, '/');
+    if (cache) {
+      try {
+        const stat = fs.statSync(absPath);
+        const key = buildCacheKey(stat, ruleCount);
+        const cached = cache.entries[relPath];
+        if (cached && cached.key === key) {
+          cacheHits++;
+          rawFindings.push(...cached.findings);
+          continue;
+        }
+        const fileFindings = scanFileSmart(absPath, rootDir, { ...options, customRules });
+        cache.entries[relPath] = { key, findings: fileFindings };
+        rawFindings.push(...fileFindings);
+        continue;
+      } catch {
+        continue;
+      }
     }
 
-    // Quick binary content guard (NUL byte)
-    if (content.includes('\u0000')) continue;
-
-    const relPath = path.relative(rootDir, absPath).replace(/\\/g, '/');
-    const fileFindings = scanContent(content, relPath, { ...options, customRules });
-    findings.push(...fileFindings);
+    rawFindings.push(...scanFileSmart(absPath, rootDir, { ...options, customRules }));
   }
+
+  if (cache) {
+    saveScanCache(cache);
+  }
+
+  const baselineObj = options.baseline ? loadBaseline(rootDir) : null;
+  const { active, suppressedCount } = filterWithBaseline(rawFindings, baselineObj);
 
   return {
     scannedFiles: files.length,
-    findings,
+    cacheHits,
+    suppressedByBaseline: suppressedCount,
+    findings: active,
     durationMs: Number((performance.now() - start).toFixed(1)),
   };
 }

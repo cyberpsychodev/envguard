@@ -76,13 +76,13 @@ Install directly from GitHub or the latest Release tarball:
 npm install -g github:cyberpsychodev/envguard
 
 # Standalone Windows .exe (NO Node.js required!)
-# Download envguard-v1.3.1-win-x64.exe or envguard-setup-v1.3.1-win-x64.exe from Releases
+# Download envguard-v1.3.2-win-x64.exe or envguard-setup-v1.3.2-win-x64.exe from Releases
 
 # Install globally from GitHub Packages
 npm install -g @cyberpsychodev/envguard --registry=https://npm.pkg.github.com
 
-# Or install directly from the v1.3.1 release tarball
-npm install -g https://github.com/cyberpsychodev/envguard/releases/download/v1.3.1/cyberpsychodev-envguard-1.3.1.tgz
+# Or install directly from the v1.3.2 release tarball
+npm install -g https://github.com/cyberpsychodev/envguard/releases/download/v1.3.2/cyberpsychodev-envguard-1.3.2.tgz
 
 # 1. Launch the interactive Web UI dashboard
 envguard ui --port 4321
@@ -196,7 +196,7 @@ Use `envguard` directly in any GitHub Actions workflow:
 
 ```yaml
 - name: Run envguard secret scan
-  uses: cyberpsychodev/envguard@v1.3.1
+  uses: cyberpsychodev/envguard@v1.3.2
   with:
     command: scan
     format: sarif

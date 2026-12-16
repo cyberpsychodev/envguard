@@ -25,7 +25,12 @@ import {
   runBenchmarks,
   SECRET_RULES,
   loadCustomRules,
+  scanLargeFile,
+  scanDirectoryParallel,
   scanGitHistory,
+  writeBaseline,
+  loadBaseline,
+  loadRuntimeEnvInMemory,
   checkMonorepo,
   detectUnusedEnv,
   encryptText,
@@ -407,6 +412,64 @@ describe('v1.3.1 full suite (vault, unused, monorepo, customRules, codegen, badg
       assert.equal(syncJson.addedCount, 1);
     } finally {
       server.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('v1.3.2 high-performance engine (cache, baseline, streaming, parallel, RAM runner)', () => {
+  it('supports incremental scan cache, salted baseline filtering, and O(1) streaming large files', async () => {
+    const dir = makeTempDir();
+    try {
+      const fakeDb = 'postgres://admin:S3cr3tPassw0rd!@db.local:5432/prod';
+      const bigFile = path.join(dir, 'big.log');
+      // Create a ~600 KB file with a leak near the end
+      const padding = 'info: request completed ok in 2ms\n'.repeat(18000);
+      fs.writeFileSync(bigFile, `${padding}url="${fakeDb}"\n`);
+
+      const streamFindings = scanLargeFile(bigFile, 'big.log');
+      assert.equal(streamFindings.length, 1);
+      assert.equal(streamFindings[0].ruleId, 'EG011');
+      assert.ok(streamFindings[0].line > 17000);
+
+      // First scan populates cache; second scan hits cache
+      const first = scanDirectory(dir, { cache: true });
+      assert.equal(first.findings.length, 1);
+      const second = scanDirectory(dir, { cache: true });
+      assert.equal(second.cacheHits, 1);
+      assert.equal(second.findings.length, 1);
+
+      // Baseline suppresses legacy finding
+      writeBaseline(dir, first.findings);
+      assert.ok(loadBaseline(dir));
+      const baselined = scanDirectory(dir, { baseline: true });
+      assert.equal(baselined.findings.length, 0);
+      assert.equal(baselined.suppressedByBaseline, 1);
+
+      // Parallel worker scanner
+      const par = await scanDirectoryParallel(dir);
+      assert.equal(par.findings.length, 1);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('loads and decrypts .env.enc purely in RAM without writing plaintext .env to disk', () => {
+    const dir = makeTempDir();
+    try {
+      const plain = 'PORT=8080\nSECRET_KEY=ram_only_secret_999\n';
+      const enc = encryptText(plain, 'SuperStrongPass!2026');
+      fs.writeFileSync(path.join(dir, '.env.enc'), enc);
+      fs.writeFileSync(
+        path.join(dir, 'envguard.json'),
+        JSON.stringify({ variables: { PORT: { type: 'port', required: true } } })
+      );
+
+      const loaded = loadRuntimeEnvInMemory({ cwd: dir, password: 'SuperStrongPass!2026' });
+      assert.equal(loaded.envMap.PORT, '8080');
+      assert.equal(loaded.envMap.SECRET_KEY, 'ram_only_secret_999');
+      assert.equal(fs.existsSync(path.join(dir, '.env')), false, 'must never write plaintext .env to disk');
+    } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

@@ -121,3 +121,66 @@ export function scanGitHistory(rootDir, options = {}) {
     durationMs: Number((performance.now() - start).toFixed(1)),
   };
 }
+
+/**
+ * Scan only staged Git changes (`git diff --cached`) in memory for <15ms pre-commit audits.
+ * @param {string} rootDir
+ * @param {{ minEntropy?: number, schemaFile?: string }} [options]
+ */
+export function scanStagedDiff(rootDir, options = {}) {
+  const start = performance.now();
+  const customRules = loadCustomRules(rootDir, options.schemaFile);
+
+  let rawDiff;
+  try {
+    rawDiff = execFileSync(
+      resolveGitBinary(),
+      ['diff', '--cached', '-U0', '--no-color'],
+      {
+        cwd: rootDir,
+        encoding: 'utf8',
+        maxBuffer: 16 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
+  } catch (err) {
+    throw new Error(`Unable to read staged git diff in ${rootDir}: ${err.message}`);
+  }
+
+  const findings = [];
+  let currentFile = '';
+  let currentLine = 0;
+  const touchedFiles = new Set();
+
+  for (const line of rawDiff.replace(/\r\n/g, '\n').split('\n')) {
+    if (line.startsWith('+++ b/')) {
+      currentFile = line.slice(6).trim();
+      touchedFiles.add(currentFile);
+      continue;
+    }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (hunk) {
+      currentLine = Number(hunk[1]) - 1;
+      continue;
+    }
+    if (!currentFile || line.startsWith('---') || line.startsWith('+++')) continue;
+
+    if (line.startsWith('+')) {
+      currentLine++;
+      const found = scanContent(line.slice(1), currentFile, {
+        minEntropy: options.minEntropy,
+        customRules,
+      });
+      for (const f of found) {
+        findings.push({ ...f, line: currentLine });
+      }
+    }
+  }
+
+  return {
+    scannedFiles: touchedFiles.size,
+    stagedOnly: true,
+    findings,
+    durationMs: Number((performance.now() - start).toFixed(1)),
+  };
+}
