@@ -1,0 +1,208 @@
+<div align="center">
+
+# envguard
+
+**Zero-dependency CLI for `.env` drift detection, secret leak scanning, schema validation, SARIF reporting, and TypeScript type generation.**
+
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen?style=flat-square)](#)
+[![Node.js >= 18.19](https://img.shields.io/badge/node-%3E%3D18.19-339933?style=flat-square&logo=node.js&logoColor=white)](#)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
+[![SARIF 2.1.0](https://img.shields.io/badge/SARIF-2.1.0-orange?style=flat-square)](#github-code-scanning-sarif)
+
+</div>
+
+---
+
+## Why envguard?
+
+Most teams ship production outages or leaked credentials for three boring reasons:
+
+1. Someone adds a new env var locally and forgets to update `.env.example` or production secrets (**drift**).
+2. A secret key or database URI slips into source code and gets pushed (**leaks**).
+3. `process.env.PORT` is typed as `string | undefined` everywhere (**no type safety**).
+
+**`envguard`** solves all three in a single **zero-dependency** Node.js binary (~15 KB) with sub-5ms execution time.
+
+---
+
+## Features
+
+- **Drift & Schema Validation (`envguard check`)** — Compares `.env` against `.env.example` and an optional `envguard.json` schema (`port`, `url`, `email`, `number`, `boolean`, `enum`, `json`, `minLength`, `pattern`). Flags missing keys, undocumented keys, duplicates, empty values, and leftover placeholders.
+- **Secret Leak Scanner (`envguard scan`)** — 16+ high-precision provider signatures (AWS, GitHub, OpenAI, Anthropic, Stripe, Slack, Google, PEM Private Keys, JWT, DB URIs, SendGrid, Twilio, npm, PyPI) **plus** a Shannon entropy engine (`H(X) = -Σ pᵢ log₂ pᵢ`) with heuristic false-positive filtering. Never prints raw secrets in CI logs.
+- **Native GitHub Code Scanning (`--format sarif`)** — Outputs valid **SARIF 2.1.0** for direct upload to the GitHub Security tab.
+- **TypeScript Type Generation (`envguard types`)** — Generates `NodeJS.ProcessEnv` declarations (`env.d.ts`) with JSDoc comments, optionality, and literal union types for enums.
+- **Safe Template Sync (`envguard sync`)** — Appends missing keys from `.env` into `.env.example` with automatic redaction (`STRIPE_SECRET_KEY=<YOUR_STRIPE_SECRET_KEY>`).
+- **Zero Dependencies** — Built purely on Node.js standard library modules (`node:fs`, `node:path`, `node:util`).
+
+---
+
+## Quick Start
+
+```bash
+# Run directly with Node.js (or install globally with `npm i -g .`)
+node ./bin/envguard.js --help
+
+# 1. Generate a starter schema from your .env.example
+envguard init
+
+# 2. Validate .env against .env.example & envguard.json
+envguard check --strict
+
+# 3. Scan repository for hardcoded secrets
+envguard scan
+
+# 4. Generate TypeScript declarations (env.d.ts)
+envguard types --out src/env.d.ts
+
+# 5. Safely sync new keys from .env to .env.example (auto-redacted)
+envguard sync --dry-run
+```
+
+Try the included demo fixture right away:
+
+```bash
+npm test
+npm run demo:scan
+npm run demo:types
+```
+
+---
+
+## Example Output
+
+### `envguard scan`
+
+```text
+envguard scan
+  Scanned 3 file(s) in 2.4ms
+
+  CRITICAL Database Connection URI with Credentials [EG011]
+           src/config.js:10:19  match: post************mo
+           Fix: Move database credentials to DATABASE_URL in .env and rotate the database password.
+  HIGH     High-Entropy Secret Assignment (webhookSecret) [EG100] (H=4.94 bits/char)
+           src/config.js:11:3  match: k9X2************9a
+           Fix: Move this high-entropy credential to environment variables and rotate it if already committed.
+
+  ✖ Found 2 potential secret leak(s).
+```
+
+### `envguard types --stdout`
+
+```ts
+declare namespace NodeJS {
+  interface ProcessEnv {
+    /** Runtime environment */
+    readonly NODE_ENV: "development" | "test" | "staging" | "production";
+    /** HTTP server port — Format: port */
+    readonly PORT: string;
+    /** Public API base URL — Format: url */
+    readonly API_BASE_URL: string;
+    /** Primary Postgres connection URI — Format: url — Secret value */
+    readonly DATABASE_URL: string;
+    /** Expose Prometheus /metrics endpoint — Format: boolean */
+    readonly ENABLE_METRICS?: 'true' | 'false' | '1' | '0';
+  }
+}
+```
+
+---
+
+## Schema Reference (`envguard.json`)
+
+```json
+{
+  "variables": {
+    "NODE_ENV": {
+      "type": "enum",
+      "values": ["development", "test", "staging", "production"],
+      "required": true,
+      "description": "Runtime environment"
+    },
+    "PORT": {
+      "type": "port",
+      "required": true
+    },
+    "API_BASE_URL": {
+      "type": "url",
+      "required": true
+    },
+    "JWT_SECRET": {
+      "type": "string",
+      "required": true,
+      "minLength": 32,
+      "secret": true
+    },
+    "ENABLE_METRICS": {
+      "type": "boolean",
+      "required": false,
+      "default": "false"
+    }
+  }
+}
+```
+
+Supported types: `string`, `number`, `port`, `boolean`, `url`, `email`, `enum`, `json`.
+
+---
+
+## GitHub Code Scanning (SARIF)
+
+Drop this into `.github/workflows/security.yml` to surface secret leaks directly in GitHub's **Security → Code scanning** tab:
+
+```yaml
+- name: Scan for leaked secrets
+  run: npx envguard scan --format sarif > envguard.sarif
+  continue-on-error: true
+
+- name: Upload SARIF to GitHub Security
+  uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: envguard.sarif
+```
+
+### Inline Suppression
+
+To intentionally ignore a known safe test value on a single line, append `envguard-ignore`:
+
+```js
+const fixtureKey = "example-value"; // envguard-ignore
+```
+
+---
+
+## Programmatic API
+
+`envguard` can also be imported directly in Node.js scripts or custom CI checks:
+
+```js
+import { checkEnv, scanDirectory, generateTypes } from 'envguard';
+
+const check = checkEnv({ cwd: process.cwd(), strict: true });
+const scan = scanDirectory(process.cwd());
+const types = generateTypes({ cwd: process.cwd() });
+```
+
+---
+
+## Architecture
+
+```text
+envguard/
+├── bin/envguard.js      # Zero-dependency CLI (node:util parseArgs)
+├── src/
+│   ├── parser.js        # Line-aware .env parser (multiline, quotes, duplicates)
+│   ├── entropy.js       # Shannon entropy + false-positive heuristics + redaction
+│   ├── scanner.js       # 16+ secret signatures + recursive walker
+│   ├── validator.js     # Drift detector + typed schema validator
+│   ├── typegen.js       # TypeScript NodeJS.ProcessEnv generator
+│   ├── sync.js          # Safe redacted .env -> .env.example synchronizer
+│   └── reporters.js     # ANSI terminal, JSON, and SARIF 2.1.0 reporters
+├── test/                # Native node:test unit & CLI integration suite
+└── examples/demo-app/   # Ready-to-run demo fixture
+```
+
+---
+
+## License
+
+MIT © 2026

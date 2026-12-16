@@ -1,0 +1,39 @@
+{
+  "variables": {
+    "NODE_ENV": {
+      "type": "enum",
+      "values": ["development", "test", "staging", "production"],
+      "required": true,
+      "description": "Runtime environment"
+    },
+    "PORT": {
+      "type": "port",
+      "required": true,
+      "description": "HTTP server port"
+    },
+    "API_BASE_URL": {
+      "type": "url",
+      "required": true,
+      "description": "Public API base URL"
+    },
+    "DATABASE_URL": {
+      "type": "url",
+      "required": true,
+      "secret": true,
+      "description": "Primary Postgres connection URI"
+    },
+    "JWT_SECRET": {
+      "type": "string",
+      "required": true,
+      "minLength": 24,
+      "secret": true,
+      "description": "Signing secret for session tokens"
+    },
+    "ENABLE_METRICS": {
+      "type": "boolean",
+      "required": false,
+      "default": "false",
+      "description": "Expose Prometheus /metrics endpoint"
+    }
+  }
+}

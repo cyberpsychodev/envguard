@@ -1,0 +1,42 @@
+{
+  "name": "envguard",
+  "version": "1.0.0",
+  "description": "Zero-dependency CLI for .env drift detection, secret leak scanning (with Shannon entropy), schema validation, SARIF reporting, and TypeScript type generation.",
+  "type": "module",
+  "bin": {
+    "envguard": "./bin/envguard.js"
+  },
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "demo:check": "node ./bin/envguard.js check --cwd ./examples/demo-app",
+    "demo:scan": "node ./bin/envguard.js scan --cwd ./examples/demo-app",
+    "demo:types": "node ./bin/envguard.js types --cwd ./examples/demo-app --out ./examples/demo-app/env.d.ts"
+  },
+  "keywords": [
+    "env",
+    "dotenv",
+    "security",
+    "secret-scanner",
+    "shannon-entropy",
+    "sarif",
+    "cli",
+    "typescript",
+    "devops",
+    "ci-cd",
+    "zero-dependency"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.19.0"
+  }
+}

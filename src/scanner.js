@@ -1,0 +1,363 @@
+/**
+ * High-precision secret leak scanner combining curated provider signatures
+ * with Shannon entropy analysis for generic secret assignments.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { analyzeEntropy, redactSecret } from './entropy.js';
+
+/**
+ * @typedef {Object} SecretRule
+ * @property {string} id
+ * @property {string} name
+ * @property {'critical' | 'high' | 'medium'} severity
+ * @property {RegExp} regex
+ * @property {string} remediation
+ */
+
+/** @type {SecretRule[]} */
+export const SECRET_RULES = [
+  {
+    id: 'EG001',
+    name: 'AWS Access Key ID',
+    severity: 'critical',
+    regex: /\b((?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16})\b/g,
+    remediation: 'Revoke the IAM key immediately in AWS Console and use IAM roles or environment variables.',
+  },
+  {
+    id: 'EG002',
+    name: 'GitHub Personal Access Token',
+    severity: 'critical',
+    regex: /\b(gh[pousr]_[A-Za-z0-9_]{36,255})\b/g,
+    remediation: 'Revoke the token at GitHub Settings > Developer settings > Personal access tokens.',
+  },
+  {
+    id: 'EG003',
+    name: 'GitHub Fine-Grained PAT',
+    severity: 'critical',
+    regex: /\b(github_pat_[A-Za-z0-9_]{22}_[A-Za-z0-9_]{59})\b/g,
+    remediation: 'Revoke the fine-grained token in GitHub Settings and load it via secrets manager.',
+  },
+  {
+    id: 'EG004',
+    name: 'OpenAI API Key',
+    severity: 'critical',
+    regex: /\b(sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,})\b/g,
+    remediation: 'Rotate the key in the OpenAI dashboard and inject it via OPENAI_API_KEY.',
+  },
+  {
+    id: 'EG005',
+    name: 'Anthropic API Key',
+    severity: 'critical',
+    regex: /\b(sk-ant-api03-[A-Za-z0-9_-]{40,})\b/g,
+    remediation: 'Rotate the key in the Anthropic Console and inject it via ANTHROPIC_API_KEY.',
+  },
+  {
+    id: 'EG006',
+    name: 'Stripe Live Secret Key',
+    severity: 'critical',
+    regex: /\b((?:sk|rk)_live_[A-Za-z0-9]{24,})\b/g,
+    remediation: 'Roll the live key in Stripe Dashboard immediately and store it in a secret manager.',
+  },
+  {
+    id: 'EG007',
+    name: 'Google / Firebase API Key',
+    severity: 'high',
+    regex: /\b(AIza[0-9A-Za-z_-]{35})\b/g,
+    remediation: 'Restrict or regenerate the API key in Google Cloud Console.',
+  },
+  {
+    id: 'EG008',
+    name: 'Slack Token',
+    severity: 'high',
+    regex: /\b(xox[baprs]-[0-9]{10,13}-[0-9]{10,13}-[A-Za-z0-9]{20,})\b/g,
+    remediation: 'Revoke the Slack OAuth token in your Slack App settings.',
+  },
+  {
+    id: 'EG009',
+    name: 'Slack Incoming Webhook URL',
+    severity: 'medium',
+    regex: /(https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]{8,}\/B[A-Z0-9]{8,}\/[A-Za-z0-9]{20,})/g,
+    remediation: 'Rotate the Slack webhook URL and load it from environment variables.',
+  },
+  {
+    id: 'EG010',
+    name: 'Private Key PEM Block',
+    severity: 'critical',
+    regex: /(-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----)/g,
+    remediation: 'Remove private keys from source control and rotate the compromised key pair.',
+  },
+  {
+    id: 'EG011',
+    name: 'Database Connection URI with Credentials',
+    severity: 'critical',
+    regex: /\b((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^:\s'"`]+:[^@\s'"`]{4,}@[^\s'"`]+)/gi,
+    remediation: 'Move database credentials to DATABASE_URL in .env and rotate the database password.',
+  },
+  {
+    id: 'EG012',
+    name: 'JSON Web Token (JWT)',
+    severity: 'high',
+    regex: /\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g,
+    remediation: 'Never commit signed JWTs to source code; generate them dynamically at runtime.',
+  },
+  {
+    id: 'EG013',
+    name: 'SendGrid API Key',
+    severity: 'high',
+    regex: /\b(SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43})\b/g,
+    remediation: 'Delete and recreate the SendGrid API key in SendGrid Settings.',
+  },
+  {
+    id: 'EG014',
+    name: 'npm Access Token',
+    severity: 'critical',
+    regex: /\b(npm_[A-Za-z0-9]{36})\b/g,
+    remediation: 'Revoke the npm token via `npm token revoke` immediately.',
+  },
+  {
+    id: 'EG015',
+    name: 'PyPI API Token',
+    severity: 'critical',
+    regex: /\b(pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,})\b/g,
+    remediation: 'Revoke the PyPI API token in your PyPI account settings.',
+  },
+  {
+    id: 'EG016',
+    name: 'Twilio Account/Auth Secret',
+    severity: 'high',
+    regex: /\b(SK[0-9a-fA-F]{32})\b/g,
+    remediation: 'Revoke the Twilio API key in the Twilio Console.',
+  },
+];
+
+// Matches assignments like `apiKey = "..."`, `SECRET_TOKEN: '...'`, `password = "..."`
+const GENERIC_ASSIGNMENT_REGEX =
+  /\b([A-Za-z0-9_]*(?:secret|token|api[-_]?key|private[-_]?key|access[-_]?key|auth[-_]?key|password|passwd|credential)[A-Za-z0-9_]*)\s*[:=]\s*['"`]([^'"`\r\n]{16,256})['"`]/gi;
+
+export const DEFAULT_IGNORE_DIRS = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'build',
+  'out',
+  '.next',
+  '.nuxt',
+  '.svelte-kit',
+  'coverage',
+  '.venv',
+  'venv',
+  '__pycache__',
+  'target',
+  'vendor',
+]);
+
+const BINARY_EXTENSIONS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.svg',
+  '.pdf', '.zip', '.tar', '.gz', '.7z', '.rar',
+  '.woff', '.woff2', '.ttf', '.eot', '.otf',
+  '.mp3', '.mp4', '.wav', '.avi', '.mov',
+  '.exe', '.dll', '.so', '.dylib', '.bin', '.wasm',
+  '.db', '.sqlite', '.sqlite3',
+]);
+
+const IGNORED_FILENAMES = new Set([
+  'package-lock.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lockb',
+  'Cargo.lock',
+  'poetry.lock',
+  'composer.lock',
+]);
+
+/**
+ * @typedef {Object} ScanFinding
+ * @property {string} ruleId
+ * @property {string} ruleName
+ * @property {'critical' | 'high' | 'medium'} severity
+ * @property {string} file
+ * @property {number} line
+ * @property {number} column
+ * @property {string} redactedMatch
+ * @property {number | null} entropy
+ * @property {string} remediation
+ */
+
+/**
+ * Scan raw text content for leaked secrets.
+ * @param {string} content
+ * @param {string} filePath
+ * @param {{ minEntropy?: number }} [options]
+ * @returns {ScanFinding[]}
+ */
+export function scanContent(content, filePath, options = {}) {
+  /** @type {ScanFinding[]} */
+  const findings = [];
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const seenOnLine = new Set();
+
+  for (let i = 0; i < lines.length; i++) {
+    const lineNum = i + 1;
+    const line = lines[i];
+
+    // Inline suppression support
+    if (/envguard-ignore/i.test(line)) {
+      continue;
+    }
+
+    seenOnLine.clear();
+
+    // 1. Known high-precision provider rules
+    for (const rule of SECRET_RULES) {
+      rule.regex.lastIndex = 0;
+      let match;
+      while ((match = rule.regex.exec(line)) !== null) {
+        const token = match[1] || match[0];
+
+        // Skip obvious placeholder database credentials (e.g., user:password@localhost)
+        if (rule.id === 'EG011' && /:(\<[^>]+\>|password|passwd|pass|changeme|example|your_password)@/i.test(token)) {
+          continue;
+        }
+
+        const col = match.index + 1;
+        seenOnLine.add(token);
+        findings.push({
+          ruleId: rule.id,
+          ruleName: rule.name,
+          severity: rule.severity,
+          file: filePath,
+          line: lineNum,
+          column: col,
+          redactedMatch: redactSecret(token),
+          entropy: null,
+          remediation: rule.remediation,
+        });
+      }
+    }
+
+    // 2. Generic high-entropy secret assignment detector
+    GENERIC_ASSIGNMENT_REGEX.lastIndex = 0;
+    let genericMatch;
+    while ((genericMatch = GENERIC_ASSIGNMENT_REGEX.exec(line)) !== null) {
+      const value = genericMatch[2];
+      if (seenOnLine.has(value)) continue;
+
+      // Skip obvious template interpolations or env references
+      if (/^\$\{.*\}$/.test(value) || value.includes('process.env')) continue;
+
+      const { isHighEntropy, entropy } = analyzeEntropy(value, {
+        minEntropy: options.minEntropy ?? 4.0,
+        minLength: 16,
+      });
+
+      if (isHighEntropy) {
+        findings.push({
+          ruleId: 'EG100',
+          ruleName: `High-Entropy Secret Assignment (${genericMatch[1]})`,
+          severity: 'high',
+          file: filePath,
+          line: lineNum,
+          column: genericMatch.index + 1,
+          redactedMatch: redactSecret(value),
+          entropy,
+          remediation: 'Move this high-entropy credential to environment variables and rotate it if already committed.',
+        });
+      }
+    }
+  }
+
+  return findings;
+}
+
+/**
+ * Recursively collect scannable files in a directory.
+ * @param {string} rootDir
+ * @param {{ includeEnv?: boolean, maxFileSizeBytes?: number, ignoreDirs?: Set<string> }} [options]
+ * @returns {string[]}
+ */
+export function collectFiles(rootDir, options = {}) {
+  const includeEnv = options.includeEnv ?? false;
+  const maxFileSizeBytes = options.maxFileSizeBytes ?? 512 * 1024;
+  const ignoreDirs = options.ignoreDirs ?? DEFAULT_IGNORE_DIRS;
+  /** @type {string[]} */
+  const results = [];
+
+  function walk(currentDir) {
+    let entries;
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+
+      if (entry.isDirectory()) {
+        if (ignoreDirs.has(entry.name)) continue;
+        walk(fullPath);
+        continue;
+      }
+
+      if (!entry.isFile()) continue;
+      if (IGNORED_FILENAMES.has(entry.name)) continue;
+
+      // Skip local .env files unless explicitly requested (they are supposed to hold secrets!)
+      if (!includeEnv && /^\.env(?:\.(?!example$|sample$|template$).*)?$/i.test(entry.name)) {
+        continue;
+      }
+
+      const ext = path.extname(entry.name).toLowerCase();
+      if (BINARY_EXTENSIONS.has(ext)) continue;
+
+      try {
+        const stat = fs.statSync(fullPath);
+        if (stat.size === 0 || stat.size > maxFileSizeBytes) continue;
+      } catch {
+        continue;
+      }
+
+      results.push(fullPath);
+    }
+  }
+
+  walk(rootDir);
+  return results;
+}
+
+/**
+ * Scan a directory recursively for leaked secrets.
+ * @param {string} rootDir
+ * @param {{ includeEnv?: boolean, minEntropy?: number }} [options]
+ * @returns {{ scannedFiles: number, findings: ScanFinding[], durationMs: number }}
+ */
+export function scanDirectory(rootDir, options = {}) {
+  const start = performance.now();
+  const files = collectFiles(rootDir, options);
+  /** @type {ScanFinding[]} */
+  const findings = [];
+
+  for (const absPath of files) {
+    let content;
+    try {
+      content = fs.readFileSync(absPath, 'utf8');
+    } catch {
+      continue;
+    }
+
+    // Quick binary content guard (NUL byte)
+    if (content.includes('\u0000')) continue;
+
+    const relPath = path.relative(rootDir, absPath).replace(/\\/g, '/');
+    const fileFindings = scanContent(content, relPath, options);
+    findings.push(...fileFindings);
+  }
+
+  return {
+    scannedFiles: files.length,
+    findings,
+    durationMs: Number((performance.now() - start).toFixed(1)),
+  };
+}
