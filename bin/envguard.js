@@ -12,14 +12,22 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import {
   checkEnv,
+  checkMonorepo,
   scanDirectory,
+  scanGitHistory,
   generateTypes,
+  generateValidatorCode,
   syncExample,
   diffEnvFiles,
+  detectUnusedEnv,
+  encryptEnvFile,
+  decryptEnvFile,
   installPreCommitHook,
   uninstallPreCommitHook,
   getHookStatus,
   runBenchmarks,
+  generateScoreBadge,
+  startTui,
   parseEnv,
   formatCheckText,
   formatScanText,
@@ -27,11 +35,17 @@ import {
   formatScanHtml,
   formatDiffText,
   startUiServer,
+  buildDashboardReport,
 } from '../src/index.js';
 import { colors as c } from '../src/reporters.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
+let pkg = { version: '1.3.1' };
+try {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
+} catch {
+  // Single Executable Application (SEA) fallback
+}
 
 const HELP_TEXT = `
 ${c.bold('envguard')} ${c.dim(`v${pkg.version} · by cyberpsychodev`)} — Zero-dependency .env auditor & secret leak scanner
@@ -40,32 +54,43 @@ ${c.bold('USAGE')}
   envguard <command> [options]
 
 ${c.bold('COMMANDS')}
-  check     Validate .env against .env.example and optional envguard.json schema
-  scan      Scan repository for hardcoded secrets (27 rules + Shannon entropy)
+  check     Validate .env against .env.example & schema (--monorepo supported)
+  scan      Scan repo (or --git-history) for hardcoded secrets (27+ rules + customRules)
   diff      Compare two .env files with automatic redaction (envguard diff A B)
+  unused    Detect unused (dead) and undeclared env keys across source code
+  encrypt   Encrypt .env into AES-256-GCM vault (.env.enc) (--password <pass>)
+  decrypt   Decrypt .env.enc vault back to .env (--password <pass>)
   types     Generate TypeScript NodeJS.ProcessEnv declarations (env.d.ts)
+  codegen   Generate runtime validator module (--target js | zod)
   sync      Safely sync missing keys from .env into .env.example (auto-redacted)
+  badge     Generate dynamic Cyberpsychosis security score SVG badge
   hook      Manage Git pre-commit secret guard (install | uninstall | status)
   watch     Watch workspace live for .env drift and secret leaks
   bench     Run built-in parser, entropy, and scanner performance benchmarks
   init      Generate a starter envguard.json schema from .env.example or .env
+  tui       Launch zero-dependency interactive Terminal HUD (keyboard nav)
   ui        Launch the zero-dependency Cyberpsychosis Glass HUD (default port 4321)
 
 ${c.bold('COMMON OPTIONS')}
   --cwd <dir>          Target directory (default: current working directory)
   --format <fmt>       Output format: text | json | sarif | html (scan)
+  --git-history        Scan past Git commits for historical secret leaks
+  --monorepo           Recursively audit all workspace .env files
+  --target <js|zod>    Codegen output target (default: js)
+  --password <pass>    Passphrase for encrypt/decrypt (or ENVGUARD_VAULT_KEY)
   --reveal             Show raw values in diff output (default: redacted)
   --force              Overwrite existing custom pre-commit hook
   -h, --help           Show this help message
   -v, --version        Print version
 
 ${c.bold('EXAMPLES')}
-  envguard check --strict
-  envguard scan --format html > audit-report.html
-  envguard diff .env.example .env
-  envguard hook install
-  envguard watch
-  envguard bench
+  envguard check --monorepo --strict
+  envguard scan --git-history --max-commits 50
+  envguard unused
+  envguard encrypt --password "my-strong-passphrase"
+  envguard codegen --target zod --out src/env.schema.ts
+  envguard badge --out assets/envguard-score.svg
+  envguard tui
   envguard ui --port 4321
 `;
 
@@ -173,6 +198,12 @@ function main() {
         format: { type: 'string', default: 'text' },
         out: { type: 'string' },
         strict: { type: 'boolean', default: false },
+        monorepo: { type: 'boolean', default: false },
+        'git-history': { type: 'boolean', default: false },
+        'max-commits': { type: 'string', default: '50' },
+        target: { type: 'string', default: 'js' },
+        password: { type: 'string' },
+        input: { type: 'string' },
         reveal: { type: 'boolean', default: false },
         force: { type: 'boolean', default: false },
         'dry-run': { type: 'boolean', default: false },
@@ -199,6 +230,21 @@ function main() {
 
   switch (command) {
     case 'check': {
+      if (parsed.values.monorepo) {
+        const mono = checkMonorepo({ cwd, strict: parsed.values.strict });
+        if (format === 'json') {
+          console.log(JSON.stringify(mono, null, 2));
+        } else {
+          console.log(c.bold('envguard check --monorepo'));
+          console.log(c.dim(`  Workspaces discovered: ${mono.workspaceCount}`));
+          for (const ws of mono.results) {
+            const badge = ws.ok ? c.green('PASS') : c.red('FAIL');
+            console.log(`  ${badge}  ${c.cyan(ws.workspace)} ${c.dim(`(${ws.totalKeys} keys, ${ws.issues.length} issue(s))`)}`);
+          }
+        }
+        process.exit(mono.ok ? 0 : 1);
+      }
+
       const result = checkEnv({
         cwd,
         envFile: parsed.values.env,
@@ -220,9 +266,39 @@ function main() {
       const minEntropy = parsed.values['min-entropy']
         ? Number(parsed.values['min-entropy'])
         : undefined;
+
+      if (parsed.values['git-history']) {
+        try {
+          const hist = scanGitHistory(cwd, {
+            maxCommits: Number(parsed.values['max-commits'] || 50),
+            minEntropy,
+            schemaFile: parsed.values.schema,
+          });
+          if (format === 'json') {
+            console.log(JSON.stringify(hist, null, 2));
+          } else {
+            console.log(c.bold('envguard scan --git-history'));
+            console.log(c.dim(`  Audited ${hist.commitsScanned} commit(s) in ${hist.durationMs}ms`));
+            if (hist.findings.length === 0) {
+              console.log(c.green('  ✔ No historical secret leaks found in git history.'));
+            } else {
+              for (const f of hist.findings) {
+                console.log(`  ${c.red(f.severity.toUpperCase())} ${c.bold(f.ruleName)} ${c.dim(`[${f.ruleId}]`)}`);
+                console.log(`    commit ${c.yellow(f.commit)} (${f.date}, ${f.author}) · ${c.cyan(`${f.file}:${f.line}`)} · ${c.dim(f.redactedMatch)}`);
+              }
+            }
+          }
+          process.exit(hist.findings.length === 0 ? 0 : 1);
+        } catch (err) {
+          console.error(c.red(`Error: ${err.message}`));
+          process.exit(2);
+        }
+      }
+
       const result = scanDirectory(cwd, {
         includeEnv: parsed.values['include-env'],
         minEntropy,
+        schemaFile: parsed.values.schema,
       });
 
       if (format === 'json') {
@@ -294,6 +370,115 @@ function main() {
     case 'init': {
       runInit(cwd, parsed.values.out);
       process.exit(0);
+    }
+
+    case 'unused': {
+      try {
+        const res = detectUnusedEnv({
+          cwd,
+          envFile: parsed.values.env,
+          exampleFile: parsed.values.example,
+        });
+        if (format === 'json') {
+          console.log(JSON.stringify(res, null, 2));
+        } else {
+          console.log(c.bold('envguard unused'));
+          console.log(c.dim(`  Source: ${res.sourceFile} · Scanned ${res.scannedFiles} file(s)`));
+          if (res.unused.length === 0 && res.undeclared.length === 0) {
+            console.log(c.green('  ✔ All declared env keys are referenced and no undeclared keys found.'));
+          } else {
+            for (const u of res.unused) {
+              console.log(`  ${c.yellow('UNUSED    ')} ${c.cyan(u.key)} ${c.dim(`(line ${u.line})`)}`);
+            }
+            for (const d of res.undeclared) {
+              console.log(`  ${c.red('UNDECLARED')} ${c.cyan(d.key)} ${c.dim(`used in ${d.files.join(', ')}`)}`);
+            }
+          }
+        }
+        process.exit(res.undeclared.length > 0 ? 1 : 0);
+      } catch (err) {
+        console.error(c.red(`Error: ${err.message}`));
+        process.exit(2);
+      }
+    }
+
+    case 'encrypt': {
+      const password = parsed.values.password || process.env.ENVGUARD_VAULT_KEY;
+      try {
+        const res = encryptEnvFile({
+          cwd,
+          inputFile: parsed.values.input || parsed.values.env || '.env',
+          outputFile: parsed.values.out,
+          password,
+        });
+        console.log(c.green(`✔ Encrypted vault written to ${path.relative(cwd, res.outputPath)} (${res.bytes} bytes, AES-256-GCM).`));
+        process.exit(0);
+      } catch (err) {
+        console.error(c.red(`Error: ${err.message}`));
+        process.exit(1);
+      }
+    }
+
+    case 'decrypt': {
+      const password = parsed.values.password || process.env.ENVGUARD_VAULT_KEY;
+      try {
+        const res = decryptEnvFile({
+          cwd,
+          inputFile: parsed.values.input || '.env.enc',
+          outputFile: parsed.values.out || parsed.values.env || '.env',
+          password,
+        });
+        console.log(c.green(`✔ Decrypted vault into ${path.relative(cwd, res.outputPath)} (${res.bytes} bytes).`));
+        process.exit(0);
+      } catch (err) {
+        console.error(c.red(`Error: ${err.message}`));
+        process.exit(1);
+      }
+    }
+
+    case 'codegen': {
+      const target = parsed.values.target === 'zod' ? 'zod' : 'js';
+      const res = generateValidatorCode({
+        cwd,
+        target,
+        exampleFile: parsed.values.example,
+        schemaFile: parsed.values.schema,
+      });
+      if (parsed.values.stdout) {
+        process.stdout.write(res.content);
+        process.exit(0);
+      }
+      const defaultOut = target === 'zod' ? 'env.schema.ts' : 'env.js';
+      const outPath = path.resolve(cwd, parsed.values.out || defaultOut);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, res.content, 'utf8');
+      console.log(c.green(`✔ Generated ${target.toUpperCase()} runtime validator at ${path.relative(cwd, outPath)} (${res.keyCount} key(s)).`));
+      process.exit(0);
+    }
+
+    case 'badge': {
+      const report = buildDashboardReport({
+        cwd,
+        envFile: parsed.values.env,
+        exampleFile: parsed.values.example,
+        schemaFile: parsed.values.schema,
+        version: pkg.version,
+      });
+      const svg = generateScoreBadge(report.score);
+      if (parsed.values.stdout) {
+        process.stdout.write(svg);
+        process.exit(0);
+      }
+      const outPath = path.resolve(cwd, parsed.values.out || 'envguard-score.svg');
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, svg, 'utf8');
+      console.log(c.green(`✔ Generated security badge (${report.score}/100) at ${path.relative(cwd, outPath)}.`));
+      process.exit(0);
+    }
+
+    case 'tui': {
+      startTui({ cwd, version: pkg.version });
+      break;
     }
 
     case 'diff': {

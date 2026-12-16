@@ -39,8 +39,15 @@ Most teams ship production outages or leaked credentials for three boring reason
 - **Live Watch & Benchmarks (`envguard watch`, `envguard bench`)** — Real-time file watcher and built-in throughput benchmark suite.
 - **TypeScript Type Generation (`envguard types`)** — Generates `NodeJS.ProcessEnv` declarations (`env.d.ts`) with JSDoc comments, optionality, and literal union types for enums.
 - **Safe Template Sync (`envguard sync`)** — Appends missing keys from `.env` into `.env.example` with automatic redaction (`STRIPE_SECRET_KEY=<YOUR_STRIPE_SECRET_KEY>`).
-- **Interactive Cyberpsychosis Glass HUD (`envguard ui`)** — Launches a zero-dependency local frosted-glass dashboard (`node:http`) with a Neural Security Index gauge, Secret Radar + Severity Distribution bar, live `/` search, 27-rule Arsenal inspector, syntax-highlighted `env.d.ts` Studio, keyboard shortcuts (`1-5`, `r`, `/`), and 1-click SARIF/HTML export.
-- **Zero Dependencies** — Built purely on Node.js standard library modules (`node:fs`, `node:path`, `node:util`, `node:http`).
+- **Git History Secret Scanner (`envguard scan --git-history`)** — Audits past commits for leaked secrets even if deleted in later commits.
+- **Encrypted `.env` Vault (`envguard encrypt` / `envguard decrypt`)** — Zero-dependency AES-256-GCM + scrypt encryption so `.env.enc` can be committed safely.
+- **Unused & Undeclared Key Detector (`envguard unused`)** — Finds dead `.env` keys never used in code and ghost keys referenced in code but missing from `.env.example`.
+- **Monorepo Multi-`.env` Audit (`envguard check --monorepo`)** — Recursively audits all workspace `.env` files across `apps/*` and `packages/*`.
+- **Custom Rules Engine (`envguard.json` → `customRules`)** — Define custom regex rules for internal tokens right in `envguard.json`.
+- **Runtime Validator Codegen (`envguard codegen --target js|zod`)** — Generates zero-dependency `env.js` or Zod `env.schema.ts` startup validators.
+- **GitHub Action (`action.yml`) & Score Badge (`envguard badge`)** — Drop `uses: cyberpsychodev/envguard@v1.3.1` into any CI workflow and generate dynamic SVG score badges.
+- **Interactive Terminal TUI (`envguard tui`) & Glass Web HUD (`envguard ui`)** — Full keyboard-driven ANSI TUI and frosted-glass Cyberpsychosis Web Dashboard with 1-click `Write env.d.ts`, `Apply Safe Sync`, `Badge SVG`, `HTML Report`, and `SARIF 2.1`.
+- **Zero Dependencies** — Built purely on Node.js standard library modules (`node:fs`, `node:path`, `node:util`, `node:http`, `node:crypto`).
 
 ---
 
@@ -68,8 +75,14 @@ Install directly from GitHub or the latest Release tarball:
 # Install globally from GitHub
 npm install -g github:cyberpsychodev/envguard
 
-# Or install directly from the v1.3.0 release tarball
-npm install -g https://github.com/cyberpsychodev/envguard/releases/download/v1.3.0/envguard-1.3.0.tgz
+# Standalone Windows .exe (NO Node.js required!)
+# Download envguard-v1.3.1-win-x64.exe or envguard-setup-v1.3.1-win-x64.exe from Releases
+
+# Install globally from GitHub Packages
+npm install -g @cyberpsychodev/envguard --registry=https://npm.pkg.github.com
+
+# Or install directly from the v1.3.1 release tarball
+npm install -g https://github.com/cyberpsychodev/envguard/releases/download/v1.3.1/cyberpsychodev-envguard-1.3.1.tgz
 
 # 1. Launch the interactive Web UI dashboard
 envguard ui --port 4321
@@ -177,14 +190,17 @@ Supported types: `string`, `number`, `port`, `boolean`, `url`, `email`, `enum`, 
 
 ---
 
-## GitHub Code Scanning (SARIF)
+## GitHub Code Scanning (SARIF) & Marketplace Action
 
-Drop this into `.github/workflows/security.yml` to surface secret leaks directly in GitHub's **Security → Code scanning** tab:
+Use `envguard` directly in any GitHub Actions workflow:
 
 ```yaml
-- name: Scan for leaked secrets
-  run: npx envguard scan --format sarif > envguard.sarif
-  continue-on-error: true
+- name: Run envguard secret scan
+  uses: cyberpsychodev/envguard@v1.3.1
+  with:
+    command: scan
+    format: sarif
+    sarif-output: envguard.sarif
 
 - name: Upload SARIF to GitHub Security
   uses: github/codeql-action/upload-sarif@v3

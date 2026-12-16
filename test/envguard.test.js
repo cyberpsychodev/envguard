@@ -24,9 +24,19 @@ import {
   getHookStatus,
   runBenchmarks,
   SECRET_RULES,
+  loadCustomRules,
+  scanGitHistory,
+  checkMonorepo,
+  detectUnusedEnv,
+  encryptText,
+  decryptText,
+  generateValidatorCode,
+  generateScoreBadge,
+  renderTuiFrame,
   formatScanSarif,
   formatScanHtml,
   startUiServer,
+  buildDashboardReport,
 } from '../src/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -303,6 +313,100 @@ describe('v1.3.0 enterprise features', () => {
       assert.ok(bench.entropy.opsPerSec > 0);
       assert.ok(bench.scanner.mbPerSec > 0);
     } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('v1.3.1 full suite (vault, unused, monorepo, customRules, codegen, badge, TUI, UI actions)', () => {
+  it('encrypts and decrypts .env vault with AES-256-GCM and rejects wrong passphrases', () => {
+    const plain = 'DATABASE_URL=postgres://user:pass@localhost:5432/db\nJWT_SECRET=ultra_secret_value\n';
+    const vault = encryptText(plain, 'CyberPsychosis!2026');
+    assert.ok(vault.includes('aes-256-gcm'));
+    assert.ok(!vault.includes('ultra_secret_value'));
+    assert.equal(decryptText(vault, 'CyberPsychosis!2026'), plain);
+    assert.throws(() => decryptText(vault, 'WrongPassphrase!'), /Decryption failed/);
+  });
+
+  it('detects unused and undeclared env keys, supports customRules, and audits monorepos', () => {
+    const dir = makeTempDir();
+    try {
+      fs.writeFileSync(path.join(dir, '.env.example'), 'USED_KEY=1\nDEAD_KEY=2\n');
+      fs.writeFileSync(path.join(dir, 'index.js'), 'export const a = process.env.USED_KEY + process.env.GHOST_KEY;\n');
+      fs.writeFileSync(
+        path.join(dir, 'envguard.json'),
+        JSON.stringify({
+          variables: { USED_KEY: { type: 'number', required: true } },
+          customRules: [
+            {
+              id: 'CUST01',
+              name: 'Internal Cyber Token',
+              severity: 'critical',
+              pattern: 'CYBER_[A-Z0-9]{12}',
+              remediation: 'Rotate internal token.',
+            },
+          ],
+        })
+      );
+
+      const unusedRes = detectUnusedEnv({ cwd: dir });
+      assert.equal(unusedRes.unused[0].key, 'DEAD_KEY');
+      assert.equal(unusedRes.undeclared[0].key, 'GHOST_KEY');
+
+      const custom = loadCustomRules(dir);
+      assert.equal(custom.length, 1);
+      const customFindings = scanContent('const t = "CYBER_A1B2C3D4E5F6";', 'app.js', { customRules: custom });
+      assert.equal(customFindings[0].ruleId, 'CUST01');
+
+      // Monorepo discovery
+      fs.mkdirSync(path.join(dir, 'apps', 'api'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'apps', 'api', '.env.example'), 'PORT=4000\n');
+      fs.writeFileSync(path.join(dir, 'apps', 'api', '.env'), 'PORT=4000\n');
+      const mono = checkMonorepo({ cwd: dir });
+      assert.ok(mono.workspaceCount >= 2);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('generates JS/Zod runtime validators, SVG score badge, TUI frames, and live UI actions', async () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, '.env.example'), 'PORT=3000\n');
+    fs.writeFileSync(path.join(dir, '.env'), 'PORT=3000\nNEW_SECRET=super_secret_12345\n');
+    fs.writeFileSync(
+      path.join(dir, 'envguard.json'),
+      JSON.stringify({ variables: { PORT: { type: 'port', required: true } } })
+    );
+
+    const { server, url } = await startUiServer({ cwd: dir, port: 0, version: '1.3.1' });
+    try {
+      const jsCode = generateValidatorCode({ cwd: dir, target: 'js' });
+      assert.ok(jsCode.content.includes('export function loadEnv'));
+
+      const zodCode = generateValidatorCode({ cwd: dir, target: 'zod' });
+      assert.ok(zodCode.content.includes("import { z } from 'zod'"));
+
+      const svg = generateScoreBadge(92);
+      assert.ok(svg.includes('<svg') && svg.includes('92/100'));
+
+      const report = buildDashboardReport({ cwd: dir, version: '1.3.1' });
+      const tuiFrame = renderTuiFrame(report, { tab: 0 });
+      assert.ok(tuiFrame.includes('CYBERPSYCHOSIS TUI'));
+
+      const badgeRes = await fetch(`${url}/api/badge.svg`);
+      assert.equal(badgeRes.status, 200);
+      assert.ok((await badgeRes.text()).includes('<svg'));
+
+      const typesAct = await fetch(`${url}/api/actions/types`, { method: 'POST' });
+      assert.equal((await typesAct.json()).ok, true);
+      assert.equal(fs.existsSync(path.join(dir, 'env.d.ts')), true);
+
+      const syncAct = await fetch(`${url}/api/actions/sync`, { method: 'POST' });
+      const syncJson = await syncAct.json();
+      assert.equal(syncJson.ok, true);
+      assert.equal(syncJson.addedCount, 1);
+    } finally {
+      server.close();
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

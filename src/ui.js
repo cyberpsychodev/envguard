@@ -4,13 +4,15 @@
  * Crafted by cyberpsychodev.
  */
 
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { checkEnv } from './validator.js';
-import { scanDirectory, SECRET_RULES } from './scanner.js';
+import { scanDirectory, SECRET_RULES, loadCustomRules } from './scanner.js';
 import { generateTypes } from './typegen.js';
 import { syncExample } from './sync.js';
 import { formatScanSarif, formatScanHtml } from './reporters.js';
+import { generateScoreBadge } from './badge.js';
 
 /**
  * Compute an overall 0-100 security & hygiene score from check + scan results.
@@ -69,7 +71,8 @@ export function buildDashboardReport(options) {
   }
 
   const score = computeSecurityScore(check, scan);
-  const rules = SECRET_RULES.map((r) => ({
+  const customRules = loadCustomRules(cwd, options.schemaFile);
+  const rules = [...SECRET_RULES, ...customRules].map((r) => ({
     id: r.id,
     name: r.name,
     severity: r.severity,
@@ -86,7 +89,7 @@ export function buildDashboardReport(options) {
     meta: {
       projectName: path.basename(cwd),
       cwd,
-      version: options.version || '1.3.0',
+      version: options.version || '1.3.1',
       author: 'cyberpsychodev',
       edition: 'CYBERPSYCHOSIS',
       generatedAt: new Date().toISOString(),
@@ -696,6 +699,7 @@ function renderDashboardHtml() {
           <input class="search-input" id="searchInput" type="text" placeholder="Filter leaks, keys, rules..." />
           <span class="search-kbd">/</span>
         </div>
+        <button id="badgeBtn">Badge SVG</button>
         <button id="htmlBtn">HTML Report</button>
         <button id="sarifBtn">SARIF 2.1</button>
         <button class="accent" id="rescanBtn">↻ Rescan</button>
@@ -777,6 +781,7 @@ function renderDashboardHtml() {
         <div class="panel-title">Generated TypeScript Declarations (NodeJS.ProcessEnv)</div>
         <div style="display:flex;gap:8px">
           <button id="copyTypesBtn">Copy env.d.ts</button>
+          <button id="writeTypesBtn">Write to Disk</button>
           <button class="accent" id="downloadTypesBtn">Download .d.ts</button>
         </div>
       </div>
@@ -786,7 +791,10 @@ function renderDashboardHtml() {
     <section id="panel-sync" class="glass panel">
       <div class="panel-head">
         <div class="panel-title">Safe Redacted .env → .env.example Diff Preview</div>
-        <span class="tag" id="syncTag">Dry-run</span>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span class="tag" id="syncTag">Dry-run</span>
+          <button class="accent" id="applySyncBtn">Apply Safe Sync</button>
+        </div>
       </div>
       <pre class="code" id="syncCode"></pre>
     </section>
@@ -1045,8 +1053,20 @@ function renderDashboardHtml() {
     });
 
     document.getElementById('rescanBtn').addEventListener('click', () => load(true));
+    document.getElementById('badgeBtn').addEventListener('click', () => { window.location.href = '/api/badge.svg'; });
     document.getElementById('htmlBtn').addEventListener('click', () => { window.location.href = '/api/report.html'; });
     document.getElementById('sarifBtn').addEventListener('click', () => { window.location.href = '/api/sarif'; });
+    document.getElementById('writeTypesBtn').addEventListener('click', async () => {
+      const r = await fetch('/api/actions/types', { method: 'POST' });
+      const j = await r.json();
+      toast(j.ok ? ('Wrote ' + j.file + ' (' + j.keyCount + ' keys)') : ('Error: ' + j.error));
+    });
+    document.getElementById('applySyncBtn').addEventListener('click', async () => {
+      const r = await fetch('/api/actions/sync', { method: 'POST' });
+      const j = await r.json();
+      toast(j.ok ? ('Synced ' + j.addedCount + ' key(s) into .env.example') : ('Sync skipped: ' + j.error));
+      if (j.ok) load(false);
+    });
     document.getElementById('copyTypesBtn').addEventListener('click', async () => {
       await navigator.clipboard.writeText(report?.types?.content || '');
       toast('Copied env.d.ts to clipboard');
@@ -1108,13 +1128,56 @@ export function startUiServer(options = {}) {
       const scan = scanDirectory(cwd);
       const html = formatScanHtml(scan, {
         projectName: path.basename(cwd),
-        version: options.version || '1.3.0',
+        version: options.version || '1.3.1',
       });
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Disposition': 'attachment; filename="envguard-audit-report.html"',
       });
       res.end(html);
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/badge.svg') {
+      const report = buildDashboardReport({
+        cwd,
+        envFile: options.envFile,
+        exampleFile: options.exampleFile,
+        schemaFile: options.schemaFile,
+        version: options.version || '1.3.1',
+      });
+      const svg = generateScoreBadge(report.score);
+      res.writeHead(200, {
+        'Content-Type': 'image/svg+xml; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="envguard-score.svg"',
+      });
+      res.end(svg);
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/actions/types') {
+      try {
+        const result = generateTypes({ cwd, exampleFile: options.exampleFile, schemaFile: options.schemaFile });
+        const outPath = path.resolve(cwd, 'env.d.ts');
+        fs.writeFileSync(outPath, result.content, 'utf8');
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, file: 'env.d.ts', keyCount: result.keyCount }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/actions/sync') {
+      try {
+        const result = syncExample({ cwd, envFile: options.envFile, exampleFile: options.exampleFile, dryRun: false });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, addedCount: result.added.length }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
       return;
     }
 

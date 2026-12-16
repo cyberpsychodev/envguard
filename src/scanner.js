@@ -257,15 +257,46 @@ const IGNORED_FILENAMES = new Set([
  */
 
 /**
+ * Load user-defined `customRules` from `envguard.json`.
+ * @param {string} rootDir
+ * @param {string} [schemaFile]
+ * @returns {SecretRule[]}
+ */
+export function loadCustomRules(rootDir, schemaFile = 'envguard.json') {
+  const full = path.resolve(rootDir, schemaFile || 'envguard.json');
+  if (!fs.existsSync(full)) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(full, 'utf8'));
+    if (!Array.isArray(parsed.customRules)) return [];
+    /** @type {SecretRule[]} */
+    const out = [];
+    for (const r of parsed.customRules) {
+      if (!r || !r.id || !r.name || !r.pattern) continue;
+      out.push({
+        id: String(r.id),
+        name: String(r.name),
+        severity: ['critical', 'high', 'medium'].includes(r.severity) ? r.severity : 'high',
+        regex: new RegExp(r.pattern, r.flags || 'g'),
+        remediation: String(r.remediation || 'Move this secret to environment variables and rotate it.'),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Scan raw text content for leaked secrets.
  * @param {string} content
  * @param {string} filePath
- * @param {{ minEntropy?: number }} [options]
+ * @param {{ minEntropy?: number, customRules?: SecretRule[] }} [options]
  * @returns {ScanFinding[]}
  */
 export function scanContent(content, filePath, options = {}) {
   /** @type {ScanFinding[]} */
   const findings = [];
+  const allRules = options.customRules?.length ? [...SECRET_RULES, ...options.customRules] : SECRET_RULES;
   const lines = content.replace(/\r\n/g, '\n').split('\n');
 
   // File-level suppression directive in first 10 lines
@@ -297,8 +328,8 @@ export function scanContent(content, filePath, options = {}) {
 
     seenOnLine.clear();
 
-    // 1. Known high-precision provider rules
-    for (const rule of SECRET_RULES) {
+    // 1. Known high-precision provider rules + customRules
+    for (const rule of allRules) {
       rule.regex.lastIndex = 0;
       let match;
       while ((match = rule.regex.exec(line)) !== null) {
@@ -428,6 +459,7 @@ export function collectFiles(rootDir, options = {}) {
 export function scanDirectory(rootDir, options = {}) {
   const start = performance.now();
   const files = collectFiles(rootDir, options);
+  const customRules = options.customRules ?? loadCustomRules(rootDir, options.schemaFile);
   /** @type {ScanFinding[]} */
   const findings = [];
 
@@ -443,7 +475,7 @@ export function scanDirectory(rootDir, options = {}) {
     if (content.includes('\u0000')) continue;
 
     const relPath = path.relative(rootDir, absPath).replace(/\\/g, '/');
-    const fileFindings = scanContent(content, relPath, options);
+    const fileFindings = scanContent(content, relPath, { ...options, customRules });
     findings.push(...fileFindings);
   }
 
