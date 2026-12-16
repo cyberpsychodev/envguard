@@ -10,7 +10,7 @@ import { checkEnv } from './validator.js';
 import { scanDirectory, SECRET_RULES } from './scanner.js';
 import { generateTypes } from './typegen.js';
 import { syncExample } from './sync.js';
-import { formatScanSarif } from './reporters.js';
+import { formatScanSarif, formatScanHtml } from './reporters.js';
 
 /**
  * Compute an overall 0-100 security & hygiene score from check + scan results.
@@ -86,7 +86,7 @@ export function buildDashboardReport(options) {
     meta: {
       projectName: path.basename(cwd),
       cwd,
-      version: options.version || '1.2.0',
+      version: options.version || '1.3.0',
       author: 'cyberpsychodev',
       edition: 'CYBERPSYCHOSIS',
       generatedAt: new Date().toISOString(),
@@ -696,6 +696,7 @@ function renderDashboardHtml() {
           <input class="search-input" id="searchInput" type="text" placeholder="Filter leaks, keys, rules..." />
           <span class="search-kbd">/</span>
         </div>
+        <button id="htmlBtn">HTML Report</button>
         <button id="sarifBtn">SARIF 2.1</button>
         <button class="accent" id="rescanBtn">↻ Rescan</button>
       </div>
@@ -757,8 +758,9 @@ function renderDashboardHtml() {
     <section id="panel-radar" class="glass panel active">
       <div class="panel-head">
         <div class="panel-title">Active Secret Leak Telemetry</div>
-        <span class="tag" id="entropyNote">Shannon Entropy + 16 Signatures</span>
+        <span class="tag" id="entropyNote">Shannon Entropy + 26 Signatures</span>
       </div>
+      <div id="sevBar" style="display:flex;height:5px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,0.06);margin-bottom:14px;"></div>
       <div class="list" id="radarList"></div>
     </section>
 
@@ -968,6 +970,17 @@ function renderDashboardHtml() {
       renderRadar();
       renderDrift();
       renderRules();
+
+      const totalF = data.scan.findings.length || 1;
+      const cCnt = data.scan.findings.filter((f) => f.severity === 'critical').length;
+      const hCnt = data.scan.findings.filter((f) => f.severity === 'high').length;
+      const mCnt = data.scan.findings.filter((f) => f.severity === 'medium').length;
+      document.getElementById('sevBar').innerHTML =
+        data.scan.findings.length === 0
+          ? '<div style="width:100%;background:#05ffa1"></div>'
+          : '<div style="width:' + ((cCnt / totalF) * 100) + '%;background:#ff2a6d"></div>' +
+            '<div style="width:' + ((hCnt / totalF) * 100) + '%;background:#a78bfa"></div>' +
+            '<div style="width:' + ((mCnt / totalF) * 100) + '%;background:#facc15"></div>';
     }
 
     async function load(notify = false) {
@@ -1002,15 +1015,37 @@ function renderDashboardHtml() {
       renderRadar();
       renderDrift();
       renderRules();
+
+      const totalF = data.scan.findings.length || 1;
+      const cCnt = data.scan.findings.filter((f) => f.severity === 'critical').length;
+      const hCnt = data.scan.findings.filter((f) => f.severity === 'high').length;
+      const mCnt = data.scan.findings.filter((f) => f.severity === 'medium').length;
+      document.getElementById('sevBar').innerHTML =
+        data.scan.findings.length === 0
+          ? '<div style="width:100%;background:#05ffa1"></div>'
+          : '<div style="width:' + ((cCnt / totalF) * 100) + '%;background:#ff2a6d"></div>' +
+            '<div style="width:' + ((hCnt / totalF) * 100) + '%;background:#a78bfa"></div>' +
+            '<div style="width:' + ((mCnt / totalF) * 100) + '%;background:#facc15"></div>';
     });
     window.addEventListener('keydown', (e) => {
-      if (e.key === '/' && document.activeElement !== searchInput) {
+      if (document.activeElement === searchInput) {
+        if (e.key === 'Escape') searchInput.blur();
+        return;
+      }
+      if (e.key === '/') {
         e.preventDefault();
         searchInput.focus();
+      } else if (e.key === 'r' || e.key === 'R') {
+        load(true);
+      } else if (['1', '2', '3', '4', '5'].includes(e.key)) {
+        const tabs = document.querySelectorAll('.tab');
+        const target = tabs[Number(e.key) - 1];
+        if (target) target.click();
       }
     });
 
     document.getElementById('rescanBtn').addEventListener('click', () => load(true));
+    document.getElementById('htmlBtn').addEventListener('click', () => { window.location.href = '/api/report.html'; });
     document.getElementById('sarifBtn').addEventListener('click', () => { window.location.href = '/api/sarif'; });
     document.getElementById('copyTypesBtn').addEventListener('click', async () => {
       await navigator.clipboard.writeText(report?.types?.content || '');
@@ -1060,12 +1095,26 @@ export function startUiServer(options = {}) {
 
     if (reqUrl.pathname === '/api/sarif') {
       const scan = scanDirectory(cwd);
-      const sarif = formatScanSarif(scan, options.version || '1.2.0');
+      const sarif = formatScanSarif(scan, options.version || '1.3.0');
       res.writeHead(200, {
         'Content-Type': 'application/sarif+json; charset=utf-8',
         'Content-Disposition': 'attachment; filename="envguard.sarif"',
       });
       res.end(sarif);
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/report.html') {
+      const scan = scanDirectory(cwd);
+      const html = formatScanHtml(scan, {
+        projectName: path.basename(cwd),
+        version: options.version || '1.3.0',
+      });
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="envguard-audit-report.html"',
+      });
+      res.end(html);
       return;
     }
 

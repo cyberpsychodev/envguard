@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { analyzeEntropy, redactSecret } from './entropy.js';
+import { loadIgnoreMatcher } from './ignore.js';
 
 /**
  * @typedef {Object} SecretRule
@@ -130,6 +131,76 @@ export const SECRET_RULES = [
     regex: /\b(SK[0-9a-fA-F]{32})\b/g,
     remediation: 'Revoke the Twilio API key in the Twilio Console.',
   },
+  {
+    id: 'EG017',
+    name: 'Discord Bot Token',
+    severity: 'critical',
+    regex: /\b([MN][A-Za-z0-9_-]{23,25}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,38})\b/g,
+    remediation: 'Reset the bot token immediately in the Discord Developer Portal.',
+  },
+  {
+    id: 'EG018',
+    name: 'Telegram Bot API Token',
+    severity: 'high',
+    regex: /\b([0-9]{8,10}:AA[A-Za-z0-9_-]{33})\b/g,
+    remediation: 'Revoke the bot token via @BotFather (/revoke) and store it in TELEGRAM_BOT_TOKEN.',
+  },
+  {
+    id: 'EG019',
+    name: 'Hugging Face Access Token',
+    severity: 'high',
+    regex: /\b(hf_[A-Za-z0-9]{34,40})\b/g,
+    remediation: 'Revoke the Hugging Face token in Account Settings > Access Tokens.',
+  },
+  {
+    id: 'EG020',
+    name: 'Linear API Key',
+    severity: 'high',
+    regex: /\b(lin_api_[A-Za-z0-9]{32,48})\b/g,
+    remediation: 'Revoke the Linear personal API key in Linear Settings > API.',
+  },
+  {
+    id: 'EG021',
+    name: 'PlanetScale Database Password',
+    severity: 'critical',
+    regex: /\b(pscale_pw_[A-Za-z0-9_-]{32,64})\b/g,
+    remediation: 'Delete the PlanetScale branch password and issue a new one via environment variables.',
+  },
+  {
+    id: 'EG022',
+    name: 'Mailgun Private API Key',
+    severity: 'high',
+    regex: /\b(key-[0-9a-f]{32})\b/g,
+    remediation: 'Rotate the Mailgun API key in the Mailgun dashboard.',
+  },
+  {
+    id: 'EG023',
+    name: 'Azure Storage Account Connection String',
+    severity: 'critical',
+    regex: /(DefaultEndpointsProtocol=https;AccountName=[^;]+;AccountKey=[A-Za-z0-9+/=]{40,};)/g,
+    remediation: 'Regenerate the Azure Storage Account key and switch to Managed Identity or Key Vault.',
+  },
+  {
+    id: 'EG024',
+    name: 'Vercel Access Token',
+    severity: 'high',
+    regex: /\b(vcp_[A-Za-z0-9]{24,64})\b/g,
+    remediation: 'Revoke the token in Vercel Account Settings > Tokens.',
+  },
+  {
+    id: 'EG025',
+    name: 'Cloudflare API Token',
+    severity: 'high',
+    regex: /\b(cf_[A-Za-z0-9_-]{32,64})\b/g,
+    remediation: 'Roll the Cloudflare API token in the Cloudflare Dashboard.',
+  },
+  {
+    id: 'EG026',
+    name: 'Supabase Service Role Key',
+    severity: 'critical',
+    regex: /\b(sbp_[a-f0-9]{40})\b/g,
+    remediation: 'Rotate the Supabase personal/service token immediately in Supabase Dashboard.',
+  },
 ];
 
 // Matches assignments like `apiKey = "..."`, `SECRET_TOKEN: '...'`, `password = "..."`
@@ -196,11 +267,28 @@ export function scanContent(content, filePath, options = {}) {
   /** @type {ScanFinding[]} */
   const findings = [];
   const lines = content.replace(/\r\n/g, '\n').split('\n');
+
+  // File-level suppression directive in first 10 lines
+  if (lines.slice(0, 10).some((l) => /envguard-ignore-file/i.test(l))) {
+    return findings;
+  }
+
   const seenOnLine = new Set();
+  let skipNextLine = false;
 
   for (let i = 0; i < lines.length; i++) {
     const lineNum = i + 1;
     const line = lines[i];
+
+    if (skipNextLine) {
+      skipNextLine = false;
+      continue;
+    }
+
+    if (/envguard-ignore-next-line/i.test(line)) {
+      skipNextLine = true;
+      continue;
+    }
 
     // Inline suppression support
     if (/envguard-ignore/i.test(line)) {
@@ -281,6 +369,7 @@ export function collectFiles(rootDir, options = {}) {
   const includeEnv = options.includeEnv ?? false;
   const maxFileSizeBytes = options.maxFileSizeBytes ?? 512 * 1024;
   const ignoreDirs = options.ignoreDirs ?? DEFAULT_IGNORE_DIRS;
+  const ignoreMatcher = options.useIgnoreFiles === false ? null : loadIgnoreMatcher(rootDir);
   /** @type {string[]} */
   const results = [];
 
@@ -294,15 +383,18 @@ export function collectFiles(rootDir, options = {}) {
 
     for (const entry of entries) {
       const fullPath = path.join(currentDir, entry.name);
+      const relPosix = path.relative(rootDir, fullPath).replace(/\\/g, '/');
 
       if (entry.isDirectory()) {
         if (ignoreDirs.has(entry.name)) continue;
+        if (ignoreMatcher && ignoreMatcher.isIgnored(relPosix, true)) continue;
         walk(fullPath);
         continue;
       }
 
       if (!entry.isFile()) continue;
       if (IGNORED_FILENAMES.has(entry.name)) continue;
+      if (ignoreMatcher && ignoreMatcher.isIgnored(relPosix, false)) continue;
 
       // Skip local .env files unless explicitly requested (they are supposed to hold secrets!)
       if (!includeEnv && /^\.env(?:\.(?!example$|sample$|template$).*)?$/i.test(entry.name)) {

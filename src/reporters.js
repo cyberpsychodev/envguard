@@ -152,3 +152,123 @@ export function formatScanSarif(result, version = '1.0.0') {
 
   return JSON.stringify(sarif, null, 2);
 }
+
+/**
+ * Format `envguard diff` results for terminal output.
+ * @param {ReturnType<import('./diff.js').diffEnvFiles>} result
+ */
+export function formatDiffText(result) {
+  const lines = [];
+  lines.push(c.bold('envguard diff'));
+  lines.push(c.dim(`  ${result.fileA}  →  ${result.fileB}`));
+
+  if (!result.hasDifferences) {
+    lines.push('');
+    lines.push(c.green(`  ✔ Files are identical (${result.unchanged.length} key(s)).`));
+    return lines.join('\n');
+  }
+
+  lines.push('');
+  for (const item of result.added) {
+    lines.push(`  ${c.green('+ ADD')}  ${c.cyan(item.key)}=${c.dim(item.value)}`);
+  }
+  for (const item of result.removed) {
+    lines.push(`  ${c.red('- DEL')}  ${c.cyan(item.key)}=${c.dim(item.value)}`);
+  }
+  for (const item of result.changed) {
+    lines.push(`  ${c.yellow('~ MOD')}  ${c.cyan(item.key)}: ${c.dim(item.from)} → ${c.dim(item.to)}`);
+  }
+
+  lines.push('');
+  lines.push(
+    `  Summary: ${c.green(`+${result.added.length}`)}, ${c.red(`-${result.removed.length}`)}, ${c.yellow(`~${result.changed.length}`)}, ${c.dim(`${result.unchanged.length} unchanged`)}`
+  );
+  return lines.join('\n');
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Export a self-contained Cyberpsychosis-styled HTML audit report (`--format html`).
+ * @param {ReturnType<import('./scanner.js').scanDirectory>} result
+ * @param {{ projectName?: string, version?: string }} [meta]
+ */
+export function formatScanHtml(result, meta = {}) {
+  const version = meta.version || '1.3.0';
+  const projectName = meta.projectName || 'repository';
+  const generatedAt = new Date().toISOString();
+  const critical = result.findings.filter((f) => f.severity === 'critical').length;
+  const high = result.findings.filter((f) => f.severity === 'high').length;
+  const medium = result.findings.filter((f) => f.severity === 'medium').length;
+
+  const rows =
+    result.findings.length === 0
+      ? `<tr><td colspan="5" style="text-align:center;color:#05ffa1;padding:28px;font-weight:700">✔ Zero secret leaks detected.</td></tr>`
+      : result.findings
+          .map(
+            (f) => `<tr>
+          <td><span class="sev sev-${escapeHtml(f.severity)}">${escapeHtml(f.severity)}</span></td>
+          <td><code>${escapeHtml(f.ruleId)}</code></td>
+          <td><strong>${escapeHtml(f.ruleName)}</strong><div class="sub">${escapeHtml(f.remediation)}</div></td>
+          <td><code>${escapeHtml(f.file)}:${f.line}:${f.column}</code></td>
+          <td><code>${escapeHtml(f.redactedMatch)}</code>${f.entropy !== null ? `<div class="sub">H=${f.entropy}</div>` : ''}</td>
+        </tr>`
+          )
+          .join('\n');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>envguard Security Audit Report — ${escapeHtml(projectName)}</title>
+<style>
+  body{margin:0;background:#03050a;color:#edf2f7;font-family:Inter,-apple-system,Segoe UI,sans-serif;padding:32px 20px}
+  .wrap{max-width:1100px;margin:0 auto}
+  .card{background:rgba(12,17,30,.72);border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:22px 24px;margin-bottom:18px}
+  h1{margin:0 0 6px;font-size:24px;letter-spacing:-.02em}
+  .meta{color:#7f8ea3;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
+  .kpi{background:rgba(5,9,18,.7);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:14px 16px}
+  .kpi b{display:block;font-size:26px;font-family:ui-monospace,Menlo,monospace;margin-top:4px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:12px 10px;border-bottom:1px solid rgba(255,255,255,.07);vertical-align:top}
+  th{color:#7f8ea3;font-family:ui-monospace,Menlo,monospace;font-size:11px;text-transform:uppercase}
+  code{font-family:ui-monospace,Menlo,monospace;color:#00f0ff;font-size:12px}
+  .sub{color:#7f8ea3;font-size:11.5px;margin-top:4px}
+  .sev{font-family:ui-monospace,Menlo,monospace;font-size:10.5px;font-weight:800;padding:3px 8px;border-radius:6px;text-transform:uppercase}
+  .sev-critical{background:rgba(255,42,109,.18);color:#ff5c8d;border:1px solid rgba(255,42,109,.4)}
+  .sev-high{background:rgba(167,139,250,.18);color:#c4b5fd;border:1px solid rgba(167,139,250,.4)}
+  .sev-medium{background:rgba(250,204,21,.15);color:#fde047;border:1px solid rgba(250,204,21,.4)}
+  footer{text-align:center;color:#64748b;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;margin-top:20px}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>envguard Security Audit Report — ${escapeHtml(projectName)}</h1>
+      <div class="meta">envguard v${escapeHtml(version)} · CYBERPSYCHOSIS EDITION · Generated ${escapeHtml(generatedAt)} · Scanned ${result.scannedFiles} file(s) in ${result.durationMs}ms</div>
+      <div class="kpis">
+        <div class="kpi"><span class="meta">TOTAL FINDINGS</span><b>${result.findings.length}</b></div>
+        <div class="kpi"><span class="meta">CRITICAL</span><b style="color:#ff5c8d">${critical}</b></div>
+        <div class="kpi"><span class="meta">HIGH</span><b style="color:#c4b5fd">${high}</b></div>
+        <div class="kpi"><span class="meta">MEDIUM</span><b style="color:#fde047">${medium}</b></div>
+      </div>
+    </div>
+    <div class="card">
+      <table>
+        <thead><tr><th>Severity</th><th>Rule</th><th>Description &amp; Remediation</th><th>Location</th><th>Redacted Match</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+    <footer>CYBERPSYCHOSIS SIGNATURE · Crafted by cyberpsychodev · Zero-Dependency Security Engine</footer>
+  </div>
+</body>
+</html>`;
+}

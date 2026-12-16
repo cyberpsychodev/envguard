@@ -32,11 +32,14 @@ Most teams ship production outages or leaked credentials for three boring reason
 ## Features
 
 - **Drift & Schema Validation (`envguard check`)** — Compares `.env` against `.env.example` and an optional `envguard.json` schema (`port`, `url`, `email`, `number`, `boolean`, `enum`, `json`, `minLength`, `pattern`). Flags missing keys, undocumented keys, duplicates, empty values, and leftover placeholders.
-- **Secret Leak Scanner (`envguard scan`)** — 16+ high-precision provider signatures (AWS, GitHub, OpenAI, Anthropic, Stripe, Slack, Google, PEM Private Keys, JWT, DB URIs, SendGrid, Twilio, npm, PyPI) **plus** a Shannon entropy engine (`H(X) = -Σ pᵢ log₂ pᵢ`) with heuristic false-positive filtering. Never prints raw secrets in CI logs.
-- **Native GitHub Code Scanning (`--format sarif`)** — Outputs valid **SARIF 2.1.0** for direct upload to the GitHub Security tab.
+- **Secret Leak Scanner (`envguard scan`)** — **27 built-in rules** (AWS, GitHub, OpenAI, Anthropic, Stripe, Slack, Google, Discord, Telegram, Hugging Face, Linear, PlanetScale, Mailgun, Azure, Vercel, Cloudflare, Supabase, PEM Private Keys, JWT, DB URIs, SendGrid, Twilio, npm, PyPI) **plus** Shannon entropy (`H(X) = -Σ pᵢ log₂ pᵢ`), `.gitignore`/`.envguardignore` support, and file/next-line/inline suppression.
+- **Multi-Format Reporting (`text`, `json`, `sarif`, `html`)** — Native **SARIF 2.1.0** for GitHub Code Scanning plus self-contained Cyberpsychosis-styled **HTML Audit Reports**.
+- **Environment Diff (`envguard diff A B`)** — Compares any two `.env` files with automatic secret redaction by default (`--reveal` optional).
+- **Git Pre-Commit Guard (`envguard hook install`)** — Installs a zero-dependency `.git/hooks/pre-commit` guard that blocks commits containing secret leaks.
+- **Live Watch & Benchmarks (`envguard watch`, `envguard bench`)** — Real-time file watcher and built-in throughput benchmark suite.
 - **TypeScript Type Generation (`envguard types`)** — Generates `NodeJS.ProcessEnv` declarations (`env.d.ts`) with JSDoc comments, optionality, and literal union types for enums.
 - **Safe Template Sync (`envguard sync`)** — Appends missing keys from `.env` into `.env.example` with automatic redaction (`STRIPE_SECRET_KEY=<YOUR_STRIPE_SECRET_KEY>`).
-- **Interactive Web Dashboard (`envguard ui`)** — Launches a zero-dependency local security dashboard (`node:http`) with a live Security Score gauge, Secret Radar with severity filters & entropy meters, `.env` Drift inspector, 1-click `env.d.ts` copy, and SARIF export.
+- **Interactive Cyberpsychosis Glass HUD (`envguard ui`)** — Launches a zero-dependency local frosted-glass dashboard (`node:http`) with a Neural Security Index gauge, Secret Radar + Severity Distribution bar, live `/` search, 27-rule Arsenal inspector, syntax-highlighted `env.d.ts` Studio, keyboard shortcuts (`1-5`, `r`, `/`), and 1-click SARIF/HTML export.
 - **Zero Dependencies** — Built purely on Node.js standard library modules (`node:fs`, `node:path`, `node:util`, `node:http`).
 
 ---
@@ -65,8 +68,8 @@ Install directly from GitHub or the latest Release tarball:
 # Install globally from GitHub
 npm install -g github:cyberpsychodev/envguard
 
-# Or install directly from the v1.2.0 release tarball
-npm install -g https://github.com/cyberpsychodev/envguard/releases/download/v1.2.0/envguard-1.2.0.tgz
+# Or install directly from the v1.3.0 release tarball
+npm install -g https://github.com/cyberpsychodev/envguard/releases/download/v1.3.0/envguard-1.3.0.tgz
 
 # 1. Launch the interactive Web UI dashboard
 envguard ui --port 4321

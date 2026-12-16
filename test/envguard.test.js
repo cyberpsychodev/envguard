@@ -17,7 +17,15 @@ import {
   checkEnv,
   generateTypes,
   syncExample,
+  diffEnvFiles,
+  loadIgnoreMatcher,
+  installPreCommitHook,
+  uninstallPreCommitHook,
+  getHookStatus,
+  runBenchmarks,
+  SECRET_RULES,
   formatScanSarif,
+  formatScanHtml,
   startUiServer,
 } from '../src/index.js';
 
@@ -213,8 +221,88 @@ describe('CLI integration', () => {
       assert.equal(sarifRes.status, 200);
       const sarif = await sarifRes.json();
       assert.equal(sarif.version, '2.1.0');
+
+      const htmlAuditRes = await fetch(`${url}/api/report.html`);
+      assert.equal(htmlAuditRes.status, 200);
+      const htmlAudit = await htmlAuditRes.text();
+      assert.ok(htmlAudit.includes('envguard Security Audit Report'));
     } finally {
       server.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('v1.3.0 enterprise features', () => {
+  it('supports 26 provider signatures plus file/next-line suppression and .envguardignore', () => {
+    assert.ok(SECRET_RULES.length >= 26);
+
+    const fakeHf = 'hf_' + 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';
+    const fakeLinear = 'lin_api_' + '1234567890abcdefghijklmnopqrstuvwxyz';
+    const code = [
+      `const a = "${fakeHf}";`,
+      '// envguard-ignore-next-line',
+      `const b = "${fakeLinear}";`,
+    ].join('\n');
+    const findings = scanContent(code, 'test.js');
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].ruleId, 'EG019');
+
+    const ignoredFile = scanContent(`// envguard-ignore-file\nconst a = "${fakeHf}";\n`, 'ignored.js');
+    assert.equal(ignoredFile.length, 0);
+
+    const dir = makeTempDir();
+    try {
+      fs.writeFileSync(path.join(dir, '.envguardignore'), 'fixtures/\n*.mock.js\n');
+      const matcher = loadIgnoreMatcher(dir);
+      assert.equal(matcher.isIgnored('fixtures/fake.js', false), true);
+      assert.equal(matcher.isIgnored('src/auth.mock.js', false), true);
+      assert.equal(matcher.isIgnored('src/auth.js', false), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('diffs two .env files with automatic redaction and generates HTML reports', () => {
+    const dir = makeTempDir();
+    try {
+      fs.writeFileSync(path.join(dir, '.env.a'), 'PORT=3000\nAPI_SECRET=old_secret_value_12345\nREMOVED=1\n');
+      fs.writeFileSync(path.join(dir, '.env.b'), 'PORT=3000\nAPI_SECRET=new_secret_value_67890\nADDED=yes\n');
+
+      const diff = diffEnvFiles('.env.a', '.env.b', { cwd: dir });
+      assert.equal(diff.hasDifferences, true);
+      assert.equal(diff.added[0].key, 'ADDED');
+      assert.equal(diff.removed[0].key, 'REMOVED');
+      assert.equal(diff.changed[0].key, 'API_SECRET');
+      assert.ok(!diff.changed[0].to.includes('new_secret_value'), 'secret value must be redacted by default');
+
+      const html = formatScanHtml({ scannedFiles: 2, findings: [], durationMs: 1.1 }, { projectName: 'demo' });
+      assert.ok(html.includes('Zero secret leaks detected'));
+      assert.ok(html.includes('cyberpsychodev'));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('installs, inspects, and uninstalls Git pre-commit hook and runs benchmarks', () => {
+    const dir = makeTempDir();
+    try {
+      fs.mkdirSync(path.join(dir, '.git', 'hooks'), { recursive: true });
+      assert.equal(getHookStatus({ cwd: dir }).installed, false);
+
+      const inst = installPreCommitHook({ cwd: dir });
+      assert.equal(inst.installed, true);
+      assert.equal(getHookStatus({ cwd: dir }).installed, true);
+
+      const uninst = uninstallPreCommitHook({ cwd: dir });
+      assert.equal(uninst.removed, true);
+      assert.equal(getHookStatus({ cwd: dir }).installed, false);
+
+      const bench = runBenchmarks({ iterations: 20 });
+      assert.ok(bench.parser.keysPerSec > 0);
+      assert.ok(bench.entropy.opsPerSec > 0);
+      assert.ok(bench.scanner.mbPerSec > 0);
+    } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

@@ -15,10 +15,17 @@ import {
   scanDirectory,
   generateTypes,
   syncExample,
+  diffEnvFiles,
+  installPreCommitHook,
+  uninstallPreCommitHook,
+  getHookStatus,
+  runBenchmarks,
   parseEnv,
   formatCheckText,
   formatScanText,
   formatScanSarif,
+  formatScanHtml,
+  formatDiffText,
   startUiServer,
 } from '../src/index.js';
 import { colors as c } from '../src/reporters.js';
@@ -34,23 +41,31 @@ ${c.bold('USAGE')}
 
 ${c.bold('COMMANDS')}
   check     Validate .env against .env.example and optional envguard.json schema
-  scan      Scan repository for hardcoded secrets (16+ rules + Shannon entropy)
+  scan      Scan repository for hardcoded secrets (27 rules + Shannon entropy)
+  diff      Compare two .env files with automatic redaction (envguard diff A B)
   types     Generate TypeScript NodeJS.ProcessEnv declarations (env.d.ts)
   sync      Safely sync missing keys from .env into .env.example (auto-redacted)
+  hook      Manage Git pre-commit secret guard (install | uninstall | status)
+  watch     Watch workspace live for .env drift and secret leaks
+  bench     Run built-in parser, entropy, and scanner performance benchmarks
   init      Generate a starter envguard.json schema from .env.example or .env
-  ui        Launch the zero-dependency interactive web dashboard (default port 4321)
+  ui        Launch the zero-dependency Cyberpsychosis Glass HUD (default port 4321)
 
 ${c.bold('COMMON OPTIONS')}
   --cwd <dir>          Target directory (default: current working directory)
-  --format <fmt>       Output format: text | json | sarif (scan only)
+  --format <fmt>       Output format: text | json | sarif | html (scan)
+  --reveal             Show raw values in diff output (default: redacted)
+  --force              Overwrite existing custom pre-commit hook
   -h, --help           Show this help message
   -v, --version        Print version
 
 ${c.bold('EXAMPLES')}
   envguard check --strict
-  envguard scan --format sarif > envguard.sarif
-  envguard types --out src/env.d.ts
-  envguard sync --dry-run
+  envguard scan --format html > audit-report.html
+  envguard diff .env.example .env
+  envguard hook install
+  envguard watch
+  envguard bench
   envguard ui --port 4321
 `;
 
@@ -158,6 +173,8 @@ function main() {
         format: { type: 'string', default: 'text' },
         out: { type: 'string' },
         strict: { type: 'boolean', default: false },
+        reveal: { type: 'boolean', default: false },
+        force: { type: 'boolean', default: false },
         'dry-run': { type: 'boolean', default: false },
         stdout: { type: 'boolean', default: false },
         'include-env': { type: 'boolean', default: false },
@@ -212,6 +229,13 @@ function main() {
         console.log(JSON.stringify(result, null, 2));
       } else if (format === 'sarif') {
         console.log(formatScanSarif(result, pkg.version));
+      } else if (format === 'html') {
+        console.log(
+          formatScanHtml(result, {
+            projectName: path.basename(cwd),
+            version: pkg.version,
+          })
+        );
       } else {
         console.log(formatScanText(result));
       }
@@ -270,6 +294,98 @@ function main() {
     case 'init': {
       runInit(cwd, parsed.values.out);
       process.exit(0);
+    }
+
+    case 'diff': {
+      const [fileA = '.env.example', fileB = '.env'] = parsed.positionals;
+      try {
+        const result = diffEnvFiles(fileA, fileB, {
+          cwd,
+          reveal: parsed.values.reveal,
+        });
+        if (format === 'json') {
+          console.log(JSON.stringify(result, null, 2));
+        } else {
+          console.log(formatDiffText(result));
+        }
+        process.exit(result.hasDifferences ? 1 : 0);
+      } catch (err) {
+        console.error(c.red(`Error: ${err.message}`));
+        process.exit(2);
+      }
+    }
+
+    case 'hook': {
+      const action = parsed.positionals[0] || 'status';
+      try {
+        if (action === 'install') {
+          const res = installPreCommitHook({ cwd, force: parsed.values.force });
+          console.log(
+            c.green(
+              res.alreadyInstalled
+                ? `✔ envguard pre-commit hook is already installed (${res.hookPath}).`
+                : `✔ Installed envguard pre-commit hook at ${res.hookPath}.`
+            )
+          );
+        } else if (action === 'uninstall') {
+          const res = uninstallPreCommitHook({ cwd });
+          console.log(
+            res.removed
+              ? c.green(`✔ Removed envguard pre-commit hook (${res.hookPath}).`)
+              : c.yellow(`! No envguard pre-commit hook found to remove.`)
+          );
+        } else {
+          const st = getHookStatus({ cwd });
+          if (!st.isGitRepo) {
+            console.log(c.yellow('! Current directory is not a Git repository.'));
+          } else if (st.installed) {
+            console.log(c.green(`✔ envguard pre-commit hook is active (${st.hookPath}).`));
+          } else if (st.customHook) {
+            console.log(c.yellow(`! A custom pre-commit hook exists at ${st.hookPath}. Use --force to replace.`));
+          } else {
+            console.log(c.dim('• No pre-commit hook installed. Run `envguard hook install`.'));
+          }
+        }
+        process.exit(0);
+      } catch (err) {
+        console.error(c.red(`Error: ${err.message}`));
+        process.exit(1);
+      }
+    }
+
+    case 'bench': {
+      const res = runBenchmarks();
+      if (format === 'json') {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        console.log(c.bold('envguard bench') + ' ' + c.dim(`(Node ${res.nodeVersion})`));
+        console.log(`  Parser   : ${c.cyan(res.parser.keysPerSec.toLocaleString())} keys/sec ${c.dim(`(${res.parser.durationMs}ms)`)}`);
+        console.log(`  Entropy  : ${c.cyan(res.entropy.opsPerSec.toLocaleString())} ops/sec ${c.dim(`(${res.entropy.durationMs}ms)`)}`);
+        console.log(`  Scanner  : ${c.cyan(`${res.scanner.mbPerSec} MB/sec`)} ${c.dim(`(${res.scanner.durationMs}ms)`)}`);
+      }
+      process.exit(0);
+    }
+
+    case 'watch': {
+      console.log(c.bold('envguard watch') + ' ' + c.dim(`v${pkg.version} — watching ${cwd}`));
+      const runAudit = () => {
+        const ts = new Date().toLocaleTimeString();
+        const scan = scanDirectory(cwd);
+        const check = checkEnv({ cwd, envFile: parsed.values.env, exampleFile: parsed.values.example });
+        const status =
+          scan.findings.length === 0 && check.ok
+            ? c.green('CLEAN')
+            : c.red(`${scan.findings.length} leak(s), ${check.issues.length} env issue(s)`);
+        console.log(`[${c.dim(ts)}] ${status} ${c.dim(`(${scan.scannedFiles} files in ${scan.durationMs}ms)`)}`);
+      };
+      runAudit();
+      let timer = null;
+      fs.watch(cwd, { recursive: true }, (_evt, filename) => {
+        if (!filename || /node_modules|\.git/.test(filename)) return;
+        clearTimeout(timer);
+        timer = setTimeout(runAudit, 250);
+      });
+      break;
     }
 
     case 'ui': {
