@@ -18,6 +18,7 @@ import {
   generateTypes,
   syncExample,
   formatScanSarif,
+  startUiServer,
 } from '../src/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -188,6 +189,32 @@ describe('CLI integration', () => {
       assert.equal(parsed.scannedFiles, 1);
       assert.equal(parsed.findings.length, 0);
     } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('serves the interactive web UI dashboard and JSON/SARIF endpoints', async () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, '.env.example'), 'PORT=3000\n');
+    const { server, url } = await startUiServer({ cwd: dir, port: 0, version: '1.1.0' });
+    try {
+      const htmlRes = await fetch(`${url}/`);
+      assert.equal(htmlRes.status, 200);
+      const html = await htmlRes.text();
+      assert.ok(html.includes('envguard'));
+
+      const reportRes = await fetch(`${url}/api/report`);
+      assert.equal(reportRes.status, 200);
+      const report = await reportRes.json();
+      assert.equal(typeof report.score, 'number');
+      assert.equal(report.types.keyCount, 1);
+
+      const sarifRes = await fetch(`${url}/api/sarif`);
+      assert.equal(sarifRes.status, 200);
+      const sarif = await sarifRes.json();
+      assert.equal(sarif.version, '2.1.0');
+    } finally {
+      server.close();
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

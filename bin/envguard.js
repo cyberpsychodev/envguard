@@ -19,6 +19,7 @@ import {
   formatCheckText,
   formatScanText,
   formatScanSarif,
+  startUiServer,
 } from '../src/index.js';
 import { colors as c } from '../src/reporters.js';
 
@@ -37,6 +38,7 @@ ${c.bold('COMMANDS')}
   types     Generate TypeScript NodeJS.ProcessEnv declarations (env.d.ts)
   sync      Safely sync missing keys from .env into .env.example (auto-redacted)
   init      Generate a starter envguard.json schema from .env.example or .env
+  ui        Launch the zero-dependency interactive web dashboard (default port 4321)
 
 ${c.bold('COMMON OPTIONS')}
   --cwd <dir>          Target directory (default: current working directory)
@@ -49,6 +51,7 @@ ${c.bold('EXAMPLES')}
   envguard scan --format sarif > envguard.sarif
   envguard types --out src/env.d.ts
   envguard sync --dry-run
+  envguard ui --port 4321
 `;
 
 /**
@@ -159,6 +162,8 @@ function main() {
         stdout: { type: 'boolean', default: false },
         'include-env': { type: 'boolean', default: false },
         'min-entropy': { type: 'string' },
+        port: { type: 'string', default: '4321' },
+        host: { type: 'string', default: '127.0.0.1' },
         help: { type: 'boolean', short: 'h', default: false },
       },
     });
@@ -265,6 +270,31 @@ function main() {
     case 'init': {
       runInit(cwd, parsed.values.out);
       process.exit(0);
+    }
+
+    case 'ui': {
+      const port = Number(parsed.values.port || 4321);
+      const host = parsed.values.host || '127.0.0.1';
+      startUiServer({
+        cwd,
+        port,
+        host,
+        envFile: parsed.values.env,
+        exampleFile: parsed.values.example,
+        schemaFile: parsed.values.schema,
+        version: pkg.version,
+      })
+        .then(({ url }) => {
+          console.log(c.bold('envguard ui') + ' ' + c.dim(`v${pkg.version}`));
+          console.log(c.green(`  ✔ Dashboard running at ${url}`));
+          console.log(c.dim(`  Workspace: ${cwd}`));
+          console.log(c.dim('  Press Ctrl+C to stop.'));
+        })
+        .catch((err) => {
+          console.error(c.red(`Failed to start UI server: ${err.message}`));
+          process.exit(1);
+        });
+      break;
     }
 
     default: {

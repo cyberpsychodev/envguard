@@ -5,3 +5,4 @@ export { checkEnv, loadSchema } from './validator.js';
 export { generateTypes } from './typegen.js';
 export { syncExample, buildSafePlaceholder } from './sync.js';
 export { formatCheckText, formatScanText, formatScanSarif } from './reporters.js';
+export { startUiServer, buildDashboardReport, computeSecurityScore } from './ui.js';

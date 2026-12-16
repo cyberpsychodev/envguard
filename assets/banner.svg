@@ -1,0 +1,88 @@
+<svg width="1280" height="420" viewBox="0 0 1280 420" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1280" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#070b14"/>
+      <stop offset="55%" stop-color="#0b1222"/>
+      <stop offset="100%" stop-color="#09131f"/>
+    </linearGradient>
+    <radialGradient id="cyanGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(260 120) rotate(25) scale(460 280)">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="emeraldGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1040 310) rotate(-15) scale(440 260)">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shieldStroke" x1="100" y1="120" x2="220" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <linearGradient id="cardBorder" x1="740" y1="70" x2="1200" y2="350" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0.25"/>
+    </linearGradient>
+    <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M 36 0 L 0 0 0 36" fill="none" stroke="#94a3b8" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1280" height="420" rx="20" fill="url(#bgGrad)"/>
+  <rect width="1280" height="420" rx="20" fill="url(#grid)"/>
+  <rect width="1280" height="420" rx="20" fill="url(#cyanGlow)"/>
+  <rect width="1280" height="420" rx="20" fill="url(#emeraldGlow)"/>
+  <rect x="1" y="1" width="1278" height="418" rx="19" stroke="#38bdf8" stroke-opacity="0.2" stroke-width="2"/>
+
+  <!-- Shield Emblem -->
+  <g transform="translate(86, 128)">
+    <rect x="0" y="0" width="112" height="112" rx="26" fill="#0d172a" stroke="url(#shieldStroke)" stroke-width="2.5"/>
+    <path d="M56 22L86 34V57C86 76 73 90 56 96C39 90 26 76 26 57V34L56 22Z" fill="#0f2338" stroke="url(#shieldStroke)" stroke-width="3.5" stroke-linejoin="round"/>
+    <path d="M43 57L52 66L70 47" stroke="#10b981" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Title & Tagline -->
+  <text x="228" y="182" fill="#f8fafc" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="64" font-weight="800" letter-spacing="-2">envguard</text>
+  <rect x="524" y="142" width="76" height="28" rx="14" fill="#38bdf8" fill-opacity="0.14" stroke="#38bdf8" stroke-opacity="0.4"/>
+  <text x="562" y="161" text-anchor="middle" fill="#38bdf8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">v1.1.0</text>
+
+  <text x="230" y="224" fill="#94a3b8" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="22" font-weight="500">Zero-Dependency .env Auditor, Secret Leak Scanner &amp; Web UI</text>
+
+  <!-- Feature Pills -->
+  <g transform="translate(230, 256)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600">
+    <rect x="0" y="0" width="142" height="32" rx="16" fill="#10b981" fill-opacity="0.14" stroke="#10b981" stroke-opacity="0.4"/>
+    <text x="71" y="20" text-anchor="middle" fill="#34d399">0 Dependencies</text>
+
+    <rect x="154" y="0" width="150" height="32" rx="16" fill="#38bdf8" fill-opacity="0.14" stroke="#38bdf8" stroke-opacity="0.4"/>
+    <text x="229" y="20" text-anchor="middle" fill="#7dd3fc">Shannon Entropy</text>
+
+    <rect x="316" y="0" width="124" height="32" rx="16" fill="#a855f7" fill-opacity="0.16" stroke="#a855f7" stroke-opacity="0.42"/>
+    <text x="378" y="20" text-anchor="middle" fill="#d8b4fe">SARIF 2.1.0</text>
+  </g>
+
+  <!-- Floating Terminal Card -->
+  <g transform="translate(744, 72)">
+    <rect x="0" y="0" width="464" height="276" rx="16" fill="#050914" fill-opacity="0.92" stroke="url(#cardBorder)" stroke-width="1.5"/>
+    <circle cx="22" cy="22" r="5.5" fill="#f43f5e" fill-opacity="0.85"/>
+    <circle cx="40" cy="22" r="5.5" fill="#f59e0b" fill-opacity="0.85"/>
+    <circle cx="58" cy="22" r="5.5" fill="#10b981" fill-opacity="0.85"/>
+    <text x="232" y="26" text-anchor="middle" fill="#64748b" font-family="ui-monospace, Menlo, monospace" font-size="12">envguard scan --format sarif</text>
+    <line x1="0" y1="42" x2="464" y2="42" stroke="#1e293b" stroke-width="1"/>
+
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">
+      <text x="22" y="74" fill="#38bdf8">$ envguard scan</text>
+      <text x="22" y="98" fill="#64748b">Scanned 42 files in 3.1ms</text>
+
+      <rect x="22" y="114" width="76" height="22" rx="5" fill="#f43f5e" fill-opacity="0.2"/>
+      <text x="60" y="129" text-anchor="middle" fill="#fb7185" font-size="11" font-weight="700">CRITICAL</text>
+      <text x="110" y="129" fill="#e2e8f0">Database URI w/ Credentials [EG011]</text>
+      <text x="110" y="149" fill="#38bdf8" font-size="12">src/config.js:10:19 · post****mo</text>
+
+      <rect x="22" y="170" width="76" height="22" rx="5" fill="#a855f7" fill-opacity="0.22"/>
+      <text x="60" y="185" text-anchor="middle" fill="#d8b4fe" font-size="11" font-weight="700">HIGH</text>
+      <text x="110" y="185" fill="#e2e8f0">High-Entropy Secret (H=4.94) [EG100]</text>
+      <text x="110" y="205" fill="#38bdf8" font-size="12">src/config.js:11:3 · k9X2****9a</text>
+
+      <line x1="22" y1="226" x2="442" y2="226" stroke="#1e293b" stroke-width="1"/>
+      <text x="22" y="252" fill="#10b981">✔ envguard ui → http://127.0.0.1:4321</text>
+    </g>
+  </g>
+</svg>

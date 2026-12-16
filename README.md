@@ -1,13 +1,14 @@
 <div align="center">
 
-# envguard
+<img src="./assets/banner.svg" alt="envguard banner" width="100%" />
 
-**Zero-dependency CLI for `.env` drift detection, secret leak scanning, schema validation, SARIF reporting, and TypeScript type generation.**
+<br /><br />
 
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen?style=flat-square)](#)
 [![Node.js >= 18.19](https://img.shields.io/badge/node-%3E%3D18.19-339933?style=flat-square&logo=node.js&logoColor=white)](#)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 [![SARIF 2.1.0](https://img.shields.io/badge/SARIF-2.1.0-orange?style=flat-square)](#github-code-scanning-sarif)
+[![Web UI](https://img.shields.io/badge/Web%20UI-built--in-38bdf8?style=flat-square)](#interactive-web-dashboard)
 
 </div>
 
@@ -32,7 +33,24 @@ Most teams ship production outages or leaked credentials for three boring reason
 - **Native GitHub Code Scanning (`--format sarif`)** — Outputs valid **SARIF 2.1.0** for direct upload to the GitHub Security tab.
 - **TypeScript Type Generation (`envguard types`)** — Generates `NodeJS.ProcessEnv` declarations (`env.d.ts`) with JSDoc comments, optionality, and literal union types for enums.
 - **Safe Template Sync (`envguard sync`)** — Appends missing keys from `.env` into `.env.example` with automatic redaction (`STRIPE_SECRET_KEY=<YOUR_STRIPE_SECRET_KEY>`).
-- **Zero Dependencies** — Built purely on Node.js standard library modules (`node:fs`, `node:path`, `node:util`).
+- **Interactive Web Dashboard (`envguard ui`)** — Launches a zero-dependency local security dashboard (`node:http`) with a live Security Score gauge, Secret Radar with severity filters & entropy meters, `.env` Drift inspector, 1-click `env.d.ts` copy, and SARIF export.
+- **Zero Dependencies** — Built purely on Node.js standard library modules (`node:fs`, `node:path`, `node:util`, `node:http`).
+
+---
+
+## Interactive Web Dashboard
+
+Launch the built-in zero-dependency dashboard for any repository:
+
+```bash
+envguard ui --port 4321
+# or try the demo fixture:
+npm run demo:ui
+```
+
+<p align="center">
+  <img src="./assets/dashboard-preview.png" alt="envguard interactive web dashboard" width="100%" />
+</p>
 
 ---
 
@@ -196,7 +214,9 @@ envguard/
 │   ├── validator.js     # Drift detector + typed schema validator
 │   ├── typegen.js       # TypeScript NodeJS.ProcessEnv generator
 │   ├── sync.js          # Safe redacted .env -> .env.example synchronizer
+│   ├── ui.js            # Zero-dependency local HTTP server & web dashboard
 │   └── reporters.js     # ANSI terminal, JSON, and SARIF 2.1.0 reporters
+├── assets/              # Repository hero banner & live dashboard screenshots
 ├── test/                # Native node:test unit & CLI integration suite
 └── examples/demo-app/   # Ready-to-run demo fixture
 ```
